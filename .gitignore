@@ -1,0 +1,38 @@
+# секреты — только локально
+.env
+.env.bak*
+
+# pilot.py — локальные ЗАМЕРЫ (не код, не в репо): результаты + churn-снапшот
+pilot_results*.json
+pilot_churn_snapshot*.json
+
+# backfill.py — локальные артефакты (чекпоинт резюмируемости + результаты)
+backfill_checkpoint*
+backfill_results*.json
+
+# генерируемые артефакты вьюера/образца (снимки, не код)
+report.html
+sample.html
+sample.csv
+web/index.html
+web/assets/
+
+# база и логи прогонов
+encar.db
+*.log
+
+# Vercel link/состояние (projectId/orgId) — не в репо (стандарт Vercel)
+.vercel/
+web/.vercel/
+
+# venv / питон-мусор
+.venv/
+__pycache__/
+*.pyc
+
+# pytest
+.pytest_cache/
+
+# прочие БД-бэкапы
+*.db.old*
+*.old_*

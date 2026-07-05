@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  launchd-агент: запускает scraper.py 1 раз в день (10:00).
+  Почему launchd, а НЕ cron: launchd ДОГОНЯЕТ пропущенный по сну запуск при
+  пробуждении (StartCalendarInterval + missed-run catch-up). cron молча
+  пропускает триггер, если ноут спал/выключен.
+
+  УСТАНОВКА (подставь свои пути!):
+    1) Замени /Users/nikitanizhevyasov/Projects/encar-demo на реальный путь (pwd в папке проекта).
+    2) Замени путь к python на интерпретатор из venv: <project>/.venv/bin/python3
+    3) cp com.encar.scraper.plist ~/Library/LaunchAgents/
+    4) launchctl load ~/Library/LaunchAgents/com.encar.scraper.plist
+    5) (проверить разом сейчас) launchctl start com.encar.scraper
+    Снять:  launchctl unload ~/Library/LaunchAgents/com.encar.scraper.plist
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.encar.scraper</string>
+
+    <!-- launchd зовёт обёртку run.sh: scraper.py (как есть) → sample.py → vercel deploy.
+         Скрейп/runs/гейт от пост-шагов НЕ зависят (см. run.sh). -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>/Users/nikitanizhevyasov/Projects/encar-demo/run.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/nikitanizhevyasov/Projects/encar-demo</string>
+
+    <!-- 2 раза в день: 09:00 и 21:00. launchd догонит пропуск по сну при пробуждении. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key><integer>9</integer>
+            <key>Minute</key><integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key><integer>21</integer>
+            <key>Minute</key><integer>0</integer>
+        </dict>
+    </array>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/Users/nikitanizhevyasov/Projects/encar-demo/scraper.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/nikitanizhevyasov/Projects/encar-demo/scraper.err.log</string>
+
+    <!-- PROXY_URL не задаём здесь (секрет). По умолчанию прокси выключен —
+         первый запуск со своего IP. Для KR-прокси задай env при ручном тесте. -->
+</dict>
+</plist>

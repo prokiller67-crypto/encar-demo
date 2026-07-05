@@ -1,0 +1,23 @@
+# Локальный Postgres для демки. Поднять:  docker compose up -d
+# (если демон Docker не запущен — см. README, фолбэк на Homebrew postgresql).
+# Тот же контракт, что и SQLite-бэкенд — переключатель config.DB_BACKEND=postgres.
+services:
+  postgres:
+    image: postgres:16
+    container_name: encar_pg
+    environment:
+      POSTGRES_USER: encar
+      POSTGRES_PASSWORD: encar      # локальный dev-пароль, НЕ секрет; реальный — в .env
+      POSTGRES_DB: encar
+    ports:
+      - "5432:5432"
+    volumes:
+      - encar_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U encar -d encar"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  encar_pgdata:
