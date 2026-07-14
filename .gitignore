@@ -36,3 +36,5 @@ __pycache__/
 # прочие БД-бэкапы
 *.db.old*
 *.old_*
+
+docs/PROJECT_CONTEXT.md
