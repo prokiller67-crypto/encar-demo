@@ -1502,6 +1502,73 @@ assert backfill._throttle_target(8, 0.0, 0.0, 8) == 8   # уже на макси
 assert backfill._throttle_target(3, 0.0, 0.20, 8) == 3  # обрывы 20% < порога 30% и бан 0 но >LOW → держим
 ok("governor: recent_stall_rate + _throttle_target режут conc по обрывам (-1), не только по бану (фикс диагностики)")
 
+# ── Production runner fail-closed: no requests/urllib fallback, and rejection precedes storage. ──
+_proxy_good = "http://FAKEUSER:FAKEPASS@proxy.invalid:12321"
+backfill._validate_proxy_url(_proxy_good)
+backfill._validate_proxy_url(os.environ["BACKFILL_PROXY_URL"])  # fake password contains a literal '@'
+for _bad_proxy in ("", "proxy.invalid:12321", "http://proxy.invalid:12321", "ftp://u:p@proxy.invalid:21"):
+    try:
+        backfill._validate_proxy_url(_bad_proxy)
+        assert False, _bad_proxy
+    except backfill.ProxyClientRequired:
+        pass
+_sentinel_get = object()
+assert backfill._make_fail_closed_client(lambda: ("curl_cffi", _sentinel_get)) == ("curl_cffi", _sentinel_get)
+for _fallback_name in ("requests", "urllib"):
+    try:
+        backfill._make_fail_closed_client(lambda n=_fallback_name: (n, _sentinel_get))
+        assert False, _fallback_name
+    except backfill.ProxyClientRequired:
+        pass
+
+_old_proxy = backfill.BACKFILL_PROXY
+_old_workers = backfill.WORKERS
+_old_factory = scraper._make_client
+_old_storage_init = storage.init
+_old_sys_hook = sys.excepthook
+_old_thread_hook = threading.excepthook
+_storage_touched = []
+try:
+    backfill.BACKFILL_PROXY = _proxy_good
+    backfill.WORKERS = 1
+    scraper._make_client = lambda: ("urllib", _sentinel_get)
+    storage.init = lambda: _storage_touched.append(True)
+    try:
+        backfill.main()
+        assert False, "main должен завершиться на direct-capable fallback"
+    except SystemExit as e:
+        assert "curl_cffi" in str(e) and "fallback запрещён" in str(e)
+finally:
+    backfill.BACKFILL_PROXY = _old_proxy
+    backfill.WORKERS = _old_workers
+    scraper._make_client = _old_factory
+    storage.init = _old_storage_init
+    sys.excepthook = _old_sys_hook
+    threading.excepthook = _old_thread_hook
+assert _storage_touched == []
+ok("fail-closed: authenticated proxy + curl_cffi required; fallback exits before storage/network")
+
+# ── Runner SQLite state is redirected out of the immutable application directory. ──
+_old_backend = config.DB_BACKEND
+_old_db_path = config.DB_PATH
+_old_sqlite_path = backfill.SQLITE_PATH
+try:
+    config.DB_BACKEND = "sqlite"
+    backfill.SQLITE_PATH = "/var/lib/encar/encar.db"
+    backfill._configure_sqlite_path()
+    assert config.DB_PATH == "/var/lib/encar/encar.db"
+    backfill.SQLITE_PATH = "relative.db"
+    try:
+        backfill._configure_sqlite_path()
+        assert False, "relative SQLite path must fail"
+    except ValueError:
+        pass
+finally:
+    config.DB_BACKEND = _old_backend
+    config.DB_PATH = _old_db_path
+    backfill.SQLITE_PATH = _old_sqlite_path
+ok("runner SQLite path: absolute BACKFILL_SQLITE_PATH override without changing demo defaults")
+
 for p in (cpp, cpp2, cpp3, cpp4, cpp5, cpp_count, cpp_fp, cpp_reslice, cpp_validate, cpp_report):
     for suf in ("", "-wal", "-shm"):
         try:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ОДНОРАЗОВЫЙ backfill ВСЕГО инвентаря Encar (~222k машин) через KR-residential-прокси в Postgres.
+"""ОДНОРАЗОВЫЙ backfill ВСЕГО инвентаря Encar (~222k машин) через KR-residential-прокси.
 
 Не путать с демкой: это отдельный тул, который тянет ПОЛНЫЙ каталог. Плановый
 survival-тест (scraper.py / run.sh / launchd) остаётся байт-в-байт и идёт DIRECT.
@@ -199,6 +199,7 @@ def _curl_timeout(client_name):
 _HERE = os.path.dirname(os.path.abspath(__file__))
 CHECKPOINT_PATH = os.environ.get("BACKFILL_CHECKPOINT") or os.path.join(_HERE, "backfill_checkpoint.db")
 RESULTS_PATH = os.environ.get("BACKFILL_RESULTS") or os.path.join(_HERE, "backfill_results.json")
+SQLITE_PATH = os.environ.get("BACKFILL_SQLITE_PATH")
 # эндпоинт выдачи. По умолчанию — как у прода/пилота (premium). RECON: у general Count «почти
 # тот же»; если general перечисляет больше (premium = рекламно-приоритетная), переключись на него
 # для ПОЛНОГО парка: BACKFILL_LIST_URL=https://api.encar.com/search/car/list/general. Старт сверяет Count.
@@ -213,6 +214,42 @@ _SECRET_RE = re.compile(r"//[^/\s]*@")
 # второе правило — на случай userinfo БЕЗ схемы '//' (так печатают requests/urllib3)
 _SECRET_RE2 = re.compile(r"[\w.\-%+]+:[^\s/@]+@")
 _log_lock = threading.Lock()
+
+
+class ProxyClientRequired(RuntimeError):
+    """The backfill must never fall back to a direct-capable HTTP client."""
+
+
+def _validate_proxy_url(proxy_url):
+    """Accept only an authenticated HTTP(S) proxy URL without ever logging its value."""
+    try:
+        parsed = urlparse(proxy_url or "")
+        port = parsed.port
+    except (TypeError, ValueError) as exc:
+        raise ProxyClientRequired("proxy URL некорректен; прямое соединение запрещено") from exc
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or not port
+            or parsed.username is None or parsed.password is None):
+        raise ProxyClientRequired(
+            "нужен полный authenticated http(s) proxy URL; прямое соединение запрещено")
+
+
+def _make_fail_closed_client(factory=None):
+    """Return only the curl_cffi proxy client; reject every fallback before storage/network work."""
+    client_name, base_get = (factory or scraper._make_client)()
+    if client_name != "curl_cffi":
+        raise ProxyClientRequired(
+            f"curl_cffi обязателен для proxy-only режима (получен {client_name!r}); "
+            "requests/urllib fallback запрещён")
+    return client_name, base_get
+
+
+def _configure_sqlite_path():
+    """Apply the runner-only SQLite path while leaving the demo's default DB path untouched."""
+    if storage.backend_name() != "sqlite" or not SQLITE_PATH:
+        return
+    if not os.path.isabs(SQLITE_PATH):
+        raise ValueError("BACKFILL_SQLITE_PATH должен быть абсолютным")
+    config.DB_PATH = SQLITE_PATH
 
 
 def _proxy_secrets():
@@ -1834,6 +1871,12 @@ def _install_redacting_excepthook():
 def main():
     if not BACKFILL_PROXY:
         sys.exit("[backfill] ПРЕРВАНО: не задан BACKFILL_PROXY_URL/PILOT_PROXY_URL/PROXY_URL в .env.")
+    try:
+        _validate_proxy_url(BACKFILL_PROXY)
+    except ProxyClientRequired as e:
+        sys.exit(f"[backfill] ПРЕРВАНО: {e}")
+    if WORKERS <= 0:
+        sys.exit("[backfill] ПРЕРВАНО: BACKFILL_WORKERS должен быть >= 1.")
     if VALIDATE_CARS and MAX_CARS:
         sys.exit("[backfill] ПРЕРВАНО: выбери только один режим: "
                  "BACKFILL_VALIDATE_CARS или BACKFILL_MAX_CARS.")
@@ -1842,8 +1885,18 @@ def main():
     # in-process override прокси (нужен фабрике клиента). Файлы/плановый джоб не трогаются.
     config.PROXY_URL = BACKFILL_PROXY
 
+    # Fail closed ДО storage.init() и любых HTTP-запросов: общий scraper factory умеет
+    # откатываться на direct urllib, но backfill такой клиент никогда не принимает.
+    try:
+        client_name, base_get = _make_fail_closed_client()
+    except ProxyClientRequired as e:
+        sys.exit(f"[backfill] ПРЕРВАНО: {e}")
+
+    try:
+        _configure_sqlite_path()
+    except ValueError as e:
+        sys.exit(f"[backfill] ПРЕРВАНО: {e}")
     storage.init()  # idempotent DDL (CREATE/ADD COLUMN IF NOT EXISTS); description_ru не трогает
-    client_name, base_get = scraper._make_client()
     # Таймаут — ПОСЛЕ выбора клиента: curl_cffi/requests понимают (connect, read)-tuple (отдельный
     # connect-cap + жёсткий total), urllib — только скаляр. scraper.get читает config.REQUEST_TIMEOUT
     # в момент запроса, так что присвоение применяется ко ВСЕМ запросам (слой 1 таймаута).
