@@ -34,6 +34,7 @@ survival-тест (scraper.py / run.sh / launchd) остаётся байт-в-�
 
 ЗАПУСК (со своей рабочей сети, V2Box off):
   .venv/bin/python3 backfill.py                       # полный прогон (резюмируемый)
+  BACKFILL_VALIDATE_CARS=100 .venv/bin/python3 backfill.py # быстрый proxy/per-car тест без полной universe
   BACKFILL_MAX_CARS=3000 .venv/bin/python3 backfill.py # валидация на ~3k (реально в Postgres)
   BACKFILL_PRICE_MIN=1000 BACKFILL_PRICE_MAX=1500 \\
       BACKFILL_MAX_CARS=5000 .venv/bin/python3 backfill.py # один ценовой срез
@@ -44,8 +45,10 @@ survival-тест (scraper.py / run.sh / launchd) остаётся байт-в-�
     detail-уровень при этом полностью ретраится. Компромисс «как у боевого скрейпера».
   • BACKFILL_MAX_CARS на резюме берёт СЛЕДУЮЩУЮ партию новейших id (уже-done исключены), т.е.
     валидационный лимит шагает по инвентарю. Для повторяемой валидации одного среза используй
-    BACKFILL_PRICE_MIN/MAX (или чистый чекпоинт).
+    BACKFILL_PRICE_MIN/MAX (или чистый чекпоинт). Он применяется ПОСЛЕ полной discovery;
+    для быстрого bounded теста используй BACKFILL_VALIDATE_CARS.
 """
+import hashlib
 import json
 import os
 import queue
@@ -88,9 +91,12 @@ TIMEOUT = _envint("BACKFILL_TIMEOUT", 9)            # сек на запрос (
 NET_RETRIES = _envint("BACKFILL_NET_RETRIES", 5)    # попыток на сетевую -1/таймаут
 LIST_LIMIT = _envint("BACKFILL_LIST_LIMIT", 50)     # размер страницы выдачи
 PROBE_PAGES = _envint("BACKFILL_PROBE_PAGES", 3)    # сколько страниц щупать ЗА потолком (детект «срез > потолка»)
+LEAF_SLACK_PAGES = _envint("BACKFILL_LEAF_SLACK_PAGES", 1)  # extra pages beyond rounded Count
 OFFSET_CEILING = _envint("BACKFILL_OFFSET_CEILING", 0)   # 0 = щупать вживую
 OFFSET_PROBE_CAP = _envint("BACKFILL_OFFSET_PROBE_CAP", 20000)
 MAX_CARS = _envint("BACKFILL_MAX_CARS", 0)          # 0 = весь инвентарь; иначе ограниченный прогон
+VALIDATE_CARS = _envint("BACKFILL_VALIDATE_CARS", 0)  # быстрый bounded sample без полной universe
+PREBISECT_COUNT = _envint("BACKFILL_PREBISECT_COUNT", 1000)  # split large slices before pagination
 PRICE_MIN = _envint("BACKFILL_PRICE_MIN", 0)        # 만원; ограничить нарезку одним ценовым окном
 PRICE_MAX = _envint("BACKFILL_PRICE_MAX", 0)        # 0 = верхняя граница по умолчанию
 # потолок цены для бисекции (만원). 2_000_000 만원 = 20 млрд ₩ — выше любого авто на Encar;
@@ -105,6 +111,11 @@ LEAF_COVERAGE_TOL = _envfloat("BACKFILL_LEAF_COVERAGE_TOL", 0.005)  # порог
 BAN_HIGH = _envfloat("BACKFILL_BAN_HIGH", 0.05)     # бан-рейт, выше которого режем параллельность
 BAN_LOW = _envfloat("BACKFILL_BAN_LOW", 0.005)      # бан-рейт, ниже которого аккуратно поднимаем
 BAN_WINDOW = _envint("BACKFILL_BAN_WINDOW", 200)    # последних запросов для оценки бан-рейта
+# Троттл ТАКЖЕ по стойл-рейту (доля сетевых -1: таймаут/low-speed/коннект) — ловит ФЛАК ПУЛА прокси,
+# который бан-рейт (только 403/429) пропускает. Диагностика показала: дохлые KR-узлы виснут как -1,
+# бан=0%, а старый governor держал conc высоким → connect-timeout-шторм. Теперь режем и по обрывам.
+STALL_RATE_HIGH = _envfloat("BACKFILL_STALL_RATE_HIGH", 0.30)  # доля -1 в окне, выше которой режем conc
+STALL_RATE_LOW = _envfloat("BACKFILL_STALL_RATE_LOW", 0.05)    # ниже которой (и бан низкий) поднимаем conc
 MONITOR_SEC = _envfloat("BACKFILL_MONITOR_SEC", 10.0)
 RETRY_PASSES = _envint("BACKFILL_RETRY_PASSES", 1)  # доп. проходов по упавшим id
 MAX_SLICES = _envint("BACKFILL_MAX_SLICES", 200000)  # предохранитель от взрыва рекурсии
@@ -192,6 +203,8 @@ RESULTS_PATH = os.environ.get("BACKFILL_RESULTS") or os.path.join(_HERE, "backfi
 # тот же»; если general перечисляет больше (premium = рекламно-приоритетная), переключись на него
 # для ПОЛНОГО парка: BACKFILL_LIST_URL=https://api.encar.com/search/car/list/general. Старт сверяет Count.
 LIST_ENDPOINT = os.environ.get("BACKFILL_LIST_URL") or config.LIST_URL
+# Bump whenever query construction, slicing dimensions, or leaf acceptance semantics change.
+UNIVERSE_ALGORITHM_VERSION = 3
 
 
 # ───────────────────────────── логирование ──────────────────────────────────
@@ -287,6 +300,17 @@ class Stats:
                 return 0.0
             bans = sum(1 for c in done if c in (403, 429))
             return bans / len(done)
+
+    def recent_stall_rate(self):
+        """Доля сетевых обрывов (-1: таймаут/low-speed/коннект) среди ВСЕХ запросов окна. В отличие
+        от recent_ban_rate (только 403/429 среди завершённых), ловит флак ПУЛА прокси — дохлые выходные
+        узлы виснут как -1, бан-рейт при этом 0%. Сигнал для троттла: пул виснет → режем параллельность
+        (иначе на дохлом пуле держали бы conc высоким и плодили connect-timeout-шторм)."""
+        with self._lock:
+            if not self._recent:
+                return 0.0
+            stalls = sum(1 for c in self._recent if c == -1)
+            return stalls / len(self._recent)
 
     def snapshot(self):
         with self._lock:
@@ -819,7 +843,8 @@ def probe_offset_ceiling(page_fn, limit, hard_cap=OFFSET_PROBE_CAP):
 
 def discover_universe(count_fn, collect_fn, ceiling, dims, base_filters=None,
                       max_slices=MAX_SLICES, progress=None, on_leaf=None, should_stop=None,
-                      coverage_tol=LEAF_COVERAGE_TOL, progress_guard=None):
+                      coverage_tol=LEAF_COVERAGE_TOL, progress_guard=None,
+                      prebisect_count=None):
     """Возвращает множество всех id инвентаря, нарезая запрос так, чтобы КАЖДЫЙ
     собранный лист был РЕАЛЬНО перечислим (пагинация отдала ≈Count уникальных id).
     ЧИСТАЯ логика (count_fn/collect_fn инъектируются).
@@ -833,6 +858,9 @@ def discover_universe(count_fn, collect_fn, ceiling, dims, base_filters=None,
         шаге (bisect/descend/после try_leaf), может бросить StallError (нет новых id за timeout).
         state = снапшот среза для диагностики; grew=True ⇒ на этом шаге появились НОВЫЕ id.
 
+    prebisect_count: optional performance-only threshold. Slices with a larger Count are split
+    before pagination; this never accepts a leaf and therefore cannot weaken coverage correctness.
+
     КОВЕРИДЖ-DRIVEN, не ceiling-driven (это и был баг): лист ПРИНИМАЕТСЯ, только если
     collect_fn вернул ≈Count уникальных (covered). Если пагинация вышла на ПЛАТО ниже
     Count (дубли sort=ModifiedDate) — срез слишком большой → бисектим его дальше по dims,
@@ -842,6 +870,9 @@ def discover_universe(count_fn, collect_fn, ceiling, dims, base_filters=None,
     вселенную не выдаём (общий coverage-guard в build_universe обязан пройти ≈100%)."""
     ids = set()
     slices = [0]  # счётчик попыток собрать лист (через список — для замыкания)
+    attempt_limit = ceiling
+    if prebisect_count is not None and prebisect_count > 0:
+        attempt_limit = min(ceiling, int(prebisect_count))
 
     def _guard(filters, di, field=None, lo=None, hi=None, cnt=None, grew=False):
         # Кооперативная точка StallWatchdog: обновляем диагностику текущего среза и, если сторож
@@ -884,10 +915,9 @@ def discover_universe(count_fn, collect_fn, ceiling, dims, base_filters=None,
         if cnt == 0:
             return
         sub = {**filters, field: ("range", lo, hi)}
-        # Потолок offset — лишь хинт, что пагинация МОЖЕТ дойти до Count; ЛИСТ принимаем
-        # только если сбор реально покрыл Count (ловит плато из-за дублей sort=ModifiedDate
-        # НИЖЕ потолка). cnt>ceiling — заведомо не перечислим → даже не пытаемся собирать.
-        if cnt <= ceiling and try_leaf(sub, cnt):
+        # Large slices are split before pagination. This is only an optimization: every attempted
+        # leaf still has to pass the same clean-end + coverage check in try_leaf().
+        if cnt <= attempt_limit and try_leaf(sub, cnt):
             return
         if lo >= hi:
             # одиночное значение поля (min-окно измерения) не перечислимо → следующее измерение
@@ -913,10 +943,9 @@ def discover_universe(count_fn, collect_fn, ceiling, dims, base_filters=None,
         if cnt == 0:
             return
         if di >= len(dims):
-            # измерения исчерпаны. Если лист ещё НЕ пробовали собрать (cnt>ceiling всю дорогу —
-            # потолок мог быть недооценён на пробе) — дать последний шанс: вдруг атом реально
-            # перечислим целиком. cnt<=ceiling здесь уже пробовался в bisect и провалил coverage.
-            if cnt > ceiling and try_leaf(filters, cnt):
+            # Dimensions are exhausted. A slice above the attempt threshold has not been paginated
+            # yet, so give the indivisible atom one final coverage-checked attempt.
+            if cnt > attempt_limit and try_leaf(filters, cnt):
                 return
             # лист не добирает Count даже в min-окне измерений → вселенная НЕ полна → громко
             raise NeedMoreDimensions(
@@ -933,6 +962,24 @@ def discover_universe(count_fn, collect_fn, ceiling, dims, base_filters=None,
 # ────────────────────── HTTP-привязки списка (с ретраями) ────────────────────
 class ListFetchError(Exception):
     pass
+
+
+def _require_count(data):
+    """Return a valid non-negative list Count; never turn a malformed response into an empty set."""
+    if not isinstance(data, dict) or "Count" not in data:
+        raise ValueError("list response is missing required Count")
+    raw = data["Count"]
+    if isinstance(raw, bool):
+        raise ValueError(f"list response has invalid Count={raw!r}")
+    if isinstance(raw, int):
+        count = raw
+    elif isinstance(raw, str) and raw.strip().isdigit():
+        count = int(raw.strip())
+    else:
+        raise ValueError(f"list response has invalid Count={raw!r}")
+    if count < 0:
+        raise ValueError(f"list response has negative Count={count}")
+    return count
 
 
 def make_list_io(net_get, ceiling_ref, incomplete, heartbeat=None, check=None):
@@ -963,8 +1010,8 @@ def make_list_io(net_get, ceiling_ref, incomplete, heartbeat=None, check=None):
             try:
                 text = fetch_text(url, state)
                 data = json.loads(text)
+                cnt = _require_count(data)
                 _beat()                 # успешный count = прогресс нарезки → сброс stall-таймера
-                cnt = int(data.get("Count") or 0)
                 _dbg(f"  [COUNT] {url}\n          code={state.get('last_code')} "
                      f"bytes={len(text.encode('utf-8'))} за {time.monotonic() - t0:.2f}s → Count={cnt} "
                      f"тело[:200]={text[:200]!r}")
@@ -1019,19 +1066,21 @@ def make_list_io(net_get, ceiling_ref, incomplete, heartbeat=None, check=None):
           • провал страницы (None) — ТРАНЗИЕНТНАЯ дыра (флак прокси): НЕ обрывает срез, фиксируем
             в incomplete (добор позже), идём дальше; collect_fn затем сам продолжает пагинацию,
             так что дыра — ровно ОДНА страница (recover_incomplete её и добирает);
-          • устаревший cnt НЕ используем как cap (срез мог подрасти из-за churn между count и сбором);
-          • потолок offset — ТОЛЬКО предохранитель от зацикливания (sort=ModifiedDate может крутить
-            дубли бесконечно), НЕ порог листа. Упёрлись в потолок (а не в чистый конец) ⇒ пробуем
-            ОДНУ страницу за потолком: есть НОВЫЕ id ⇒ срез реально больше потолка (плато дублей ИЛИ
-            churn-рост) ⇒ truncated=True ⇒ discover_universe НЕ примет лист по coverage (cnt мог
-            устареть), а до-бисектит. Нет новых ([]/дубли/недостижимо) ⇒ truncated=False, судьбу
-            решает coverage (плато с got<Count тоже до-бисектится). Так хвост за потолком не теряется
-            молча и НЕ зависит от recover (incomplete — только для транзиентных None-дыр)."""
+          • Count is a SOFT per-leaf budget, rounded to pages plus LEAF_SLACK_PAGES. A stale Count
+            can still grow into the slack/probe pages; a clean []/short page accepts that growth.
+          • the empirical offset ceiling remains a hard upper bound, not a leaf-acceptance rule.
+            Reaching the bounded budget without a clean end probes PROBE_PAGES more pages. New IDs
+            are retained; if the probe window still has no clean end, truncated=True forces further
+            bisection. Pure duplicates keep truncated=False and coverage decides the leaf. This
+            bounds duplicate plateaus without weakening the coverage acceptance invariant."""
         q = build_q(filters)
         got = set()
         offset = 0
         limit = LIST_LIMIT
-        cap = ceiling_ref[0] or (cnt + limit)  # чистый конец ловит []/короткую страницу; cap — предохранитель
+        count_pages = max(1, (max(0, cnt) + limit - 1) // limit)
+        count_budget = (count_pages + max(0, LEAF_SLACK_PAGES)) * limit
+        cap = min(ceiling_ref[0], count_budget) if ceiling_ref[0] else count_budget
+        cap = max(limit, cap)
         while offset < cap:
             _assert_proxy_alive()       # прокси мёртв → HungProxyError ВНЕ scraper.fetch (терминально)
             _check()                    # сторож взведён внутри длинного листа → StallError наружу
@@ -1051,19 +1100,21 @@ def make_list_io(net_get, ceiling_ref, incomplete, heartbeat=None, check=None):
         # новые id — чуть дальше (одна проба это пропустила бы). Любая невиденная id ИЛИ провал пробы
         # ⇒ срез реально больше потолка ⇒ truncated (discover_universe до-бисектит). Только дубли/[]
         # на всех пробах ⇒ хвоста за потолком нет (плато с got<Count добисектит coverage).
-        truncated = False
+        saw_new = False
         for _ in range(max(1, PROBE_PAGES)):
             probe = fetch_page(q, offset, limit)
             if probe is None:
-                truncated = True   # не смогли проверить хвост → консервативно (бисекция пере-соберёт)
-                break
+                return got, True   # не смогли проверить хвост → консервативно (бисекция пере-соберёт)
             if not probe:
-                break              # [] за потолком = реального хвоста нет
-            if not (set(probe) <= got):
-                truncated = True   # есть id, которых ещё не видели → срез больше потолка
-                break
-            offset += limit        # эта страница — чистые дубли, смотрим следующую
-        return got, truncated
+                return got, False  # [] за budget = чистый конец, включая stale-Count growth
+            new_ids = set(probe) - got
+            if new_ids:
+                saw_new = True
+                got.update(new_ids)
+            offset += limit
+            if len(probe) < limit:
+                return got, False  # short probe = clean end
+        return got, saw_new
 
     return count_fn, collect_fn, fetch_page
 
@@ -1078,7 +1129,7 @@ def _count_for(net_get, endpoint, base):
     url = _list_url_q(build_q(base), 0, 1, endpoint=endpoint)
     try:
         data = json.loads(scraper.fetch(net_get, url, {"last_code": None}))
-        return int(data.get("Count") or 0)
+        return _require_count(data)
     except (scraper.HttpFail, json.JSONDecodeError, ValueError, TypeError):
         return None
 
@@ -1177,6 +1228,21 @@ class Checkpoint:
     def set_meta(self, k, v):
         with self._lock:
             self._conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES (?,?)", (k, str(v)))
+            self._conn.commit()
+
+    def begin_universe_rebuild(self, fingerprint, clear_universe=False):
+        """Atomically mark the universe incomplete before discovery can fail.
+
+        Progress rows are intentionally preserved: already fetched per-car data remains valid even
+        when the list filters or slicing algorithm change.
+        """
+        with self._lock:
+            if clear_universe:
+                self._conn.execute("DELETE FROM universe")
+            self._conn.execute("DELETE FROM incomplete")
+            self._conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES ('complete','0')")
+            self._conn.execute("INSERT OR REPLACE INTO meta(k,v) VALUES ('fingerprint',?)",
+                               (str(fingerprint),))
             self._conn.commit()
 
     def get_meta(self, k, default=None):
@@ -1281,6 +1347,17 @@ def _fmt_dur(sec):
     return (f"{h}ч {m}м {s}с" if h else (f"{m}м {s}с" if m else f"{s}с"))
 
 
+def _throttle_target(cur, ban, stall, workers):
+    """Целевая параллельность по ДАВЛЕНИЮ пула. Режем вдвое при высоком бан-рейте (403/429) ИЛИ
+    высоком стойл-рейте (-1: дохлые узлы виснут, бан=0% — тот случай, что старый governor пропускал);
+    аккуратно поднимаем на +1, только когда ОБА низкие. Чистая функция → юнит-тестируемо."""
+    if (ban >= BAN_HIGH or stall >= STALL_RATE_HIGH) and cur > 1:
+        return max(1, cur // 2)
+    if ban <= BAN_LOW and stall <= STALL_RATE_LOW and cur < workers:
+        return cur + 1
+    return cur
+
+
 def run_pool(car_ids, net_get, stats, checkpoint, stop_event, label="pass"):
     """Гоняет car_ids через пул воркеров с динамической параллельностью и монитором.
     Возвращает (done_count, failed_count)."""
@@ -1335,20 +1412,21 @@ def run_pool(car_ids, net_get, stats, checkpoint, stop_event, label="pass"):
             if pool_done.wait(MONITOR_SEC) or stop_event.is_set():
                 break
             ban = stats.recent_ban_rate()
+            stall = stats.recent_stall_rate()   # флак ПУЛА (-1): дохлые узлы, бан=0% их не ловит
             cur = gate.limit
-            if ban >= BAN_HIGH and cur > 1:
-                gate.set_limit(max(1, cur // 2))
-                log(f"  ⚠ бан-рейт {ban * 100:.1f}% ≥ {BAN_HIGH * 100:.0f}% → параллельность {cur}→{gate.limit}")
-            elif ban <= BAN_LOW and cur < WORKERS:
-                gate.set_limit(cur + 1)
-                log(f"  ↑ бан-рейт {ban * 100:.1f}% низкий → параллельность {cur}→{gate.limit}")
+            new = _throttle_target(cur, ban, stall, WORKERS)
+            if new != cur:
+                gate.set_limit(new)
+                arrow = "⚠↓" if new < cur else "↑"
+                log(f"  {arrow} давление бан={ban * 100:.0f}% обрывы={stall * 100:.0f}% → "
+                    f"параллельность {cur}→{new}")
             with clock_lock:
                 done, failed, gone, by = (counters["done"], counters["failed"],
                                           counters["gone"], counters["bytes"])
             elapsed = max(1e-9, time.monotonic() - clock["t0"])
             rate = done / (elapsed / 60.0)
             log(f"  [{label}] готово={done}/{total} упало={failed} удалено={gone} осталось={q.qsize()} "
-                f"бан={ban * 100:.1f}% conc={gate.limit} "
+                f"бан={ban * 100:.1f}% обрывы={stall * 100:.0f}% conc={gate.limit} "
                 f"{rate:.1f} маш/мин {by / 1e6:.1f}MB")
 
     if total == 0:
@@ -1389,6 +1467,95 @@ def _default_dims():
     ]
 
 
+def _universe_fingerprint(base_filters):
+    """Hash every input that can change which IDs form a complete universe."""
+    payload = {
+        "algorithm_version": UNIVERSE_ALGORITHM_VERSION,
+        "endpoint": LIST_ENDPOINT,
+        "sort_key": config.SORT_KEY,
+        "base_query": build_q(base_filters),
+        "dimensions": _default_dims(),
+        "list_limit": LIST_LIMIT,
+        "probe_pages": PROBE_PAGES,
+        "leaf_slack_pages": LEAF_SLACK_PAGES,
+        "offset_ceiling": OFFSET_CEILING,
+        "offset_probe_cap": OFFSET_PROBE_CAP,
+        "coverage_tol": COVERAGE_TOL,
+        "leaf_coverage_tol": LEAF_COVERAGE_TOL,
+        "prebisect_count": PREBISECT_COUNT,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def build_validation_sample(net_get, checkpoint, stop_event, sample_n):
+    """Fetch a bounded set of pending IDs without building or claiming a complete universe.
+
+    This mode validates the per-car proxy path quickly. It deliberately does not validate full
+    inventory coverage; a later normal run will rebuild the universe because complete remains 0.
+    """
+    sample_n = max(0, int(sample_n))
+    if not sample_n:
+        return [], None, []
+
+    base = {}
+    if PRICE_MIN or PRICE_MAX:
+        base["Price"] = ("range", PRICE_MIN, PRICE_MAX or PRICE_CAP)
+    fingerprint = _universe_fingerprint(base)
+    has_universe = checkpoint.has_universe()
+    stored_fingerprint = checkpoint.get_meta("fingerprint")
+    full_resume = (has_universe and checkpoint.get_meta("complete", "0") == "1"
+                   and stored_fingerprint == fingerprint and not RESLICE)
+    terminal = checkpoint.done_ids() | checkpoint.gone_ids()
+
+    if full_resume:
+        pending = sorted((i for i in checkpoint.load_universe() if i not in terminal), reverse=True)
+        selected = pending[:sample_n]
+        log(f"БЫСТРАЯ ВАЛИДАЦИЯ: беру {len(selected)}/{sample_n} pending id из готовой universe")
+        return selected, None, []
+
+    fingerprint_changed = stored_fingerprint != fingerprint
+    checkpoint.begin_universe_rebuild(
+        fingerprint, clear_universe=(RESLICE or fingerprint_changed))
+    if fingerprint_changed and has_universe:
+        old = stored_fingerprint[:12] if stored_fingerprint else "отсутствует"
+        log(f"fingerprint чекпоинта изменился ({old} → {fingerprint[:12]}) — "
+            "старую universe не использую для validation sample")
+
+    count_fn, _collect_fn, fetch_page = make_list_io(net_get, [OFFSET_CEILING], [])
+    total = count_fn(base)
+    checkpoint.set_meta("count", total)
+    q = build_q(base)
+    selected = []
+    seen = set()
+    offset = 0
+    max_offset = ((total + LIST_LIMIT - 1) // LIST_LIMIT) * LIST_LIMIT
+    while len(selected) < sample_n and offset < max_offset and not stop_event.is_set():
+        page = fetch_page(q, offset, LIST_LIMIT)
+        offset += LIST_LIMIT
+        if page is None:
+            log(f"  validation: страница offset={offset - LIST_LIMIT} не получена — пропускаю")
+            continue
+        if not page:
+            break
+        checkpoint.add_universe(page)
+        for car_id in page:
+            if car_id in seen:
+                continue
+            seen.add(car_id)
+            if car_id not in terminal:
+                selected.append(car_id)
+                if len(selected) >= sample_n:
+                    break
+        if len(page) < LIST_LIMIT:
+            break
+
+    checkpoint.set_meta("ts", datetime.now(timezone.utc).isoformat())
+    log(f"БЫСТРАЯ ВАЛИДАЦИЯ: выбрано {len(selected)}/{sample_n} pending id "
+        f"за {offset // LIST_LIMIT} list-страниц; Count={total}; полная universe НЕ строилась")
+    return selected, None, []
+
+
 def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=None):
     """Находит/загружает вселенную id. Возвращает (ids_list, ceiling, incomplete_remaining).
 
@@ -1399,6 +1566,28 @@ def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=N
     monitor (RequestMonitor) питает НЕЗАВИСИМЫЙ stall-критерий «запрос не завершился за timeout»;
     panic (опц., из main) — ПРИНУДИТЕЛЬНЫЙ выход, если кооперативный стоп не размотал главный поток."""
     incomplete = []
+    base = {}
+    if PRICE_MIN or PRICE_MAX:
+        base["Price"] = ("range", PRICE_MIN, PRICE_MAX or PRICE_CAP)
+    fingerprint = _universe_fingerprint(base)
+
+    has_universe = checkpoint.has_universe()
+    sliced_complete = checkpoint.get_meta("complete", "0") == "1"
+    stored_fingerprint = checkpoint.get_meta("fingerprint")
+    resume_ok = (has_universe and not RESLICE and sliced_complete
+                 and stored_fingerprint == fingerprint)
+
+    if not resume_ok:
+        fingerprint_changed = stored_fingerprint != fingerprint
+        clear_universe = RESLICE or fingerprint_changed
+        checkpoint.begin_universe_rebuild(fingerprint, clear_universe=clear_universe)
+        if RESLICE:
+            log("BACKFILL_RESLICE=1: старый complete/universe сброшен до начала новой нарезки")
+        elif has_universe and fingerprint_changed:
+            old = stored_fingerprint[:12] if stored_fingerprint else "отсутствует"
+            log(f"fingerprint чекпоинта изменился ({old} → {fingerprint[:12]}) — "
+                "старую universe не переиспользую, нарезаю заново")
+
     ceiling_ref = [OFFSET_CEILING]
     if DEBUG_URLS:
         # одноразовый снимок РЕЦЕПТА list-запроса — сравнить с рабочим ручным (#3: форма/заголовки/куки).
@@ -1420,12 +1609,12 @@ def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=N
                                                     heartbeat=watchdog.touch,
                                                     check=watchdog.raise_if_tripped)
 
-    # ── РЕЗЮМ: вселенная полностью нарезана ранее → не пере-нарезаем, добираем дыры ──
-    sliced_complete = checkpoint.get_meta("complete", "0") == "1"
-    if checkpoint.has_universe() and not RESLICE and sliced_complete:
+    # ── РЕЗЮМ: reuse only a complete universe produced by exactly the same discovery recipe. ──
+    if resume_ok:
         ids = set(checkpoint.load_universe())
         prev = checkpoint.load_incomplete()
-        log(f"вселенная из чекпоинта: {len(ids)} id (complete), недобрано страниц={len(prev)}")
+        log(f"вселенная из чекпоинта: {len(ids)} id (complete, fingerprint={fingerprint[:12]}), "
+            f"недобрано страниц={len(prev)}")
         if prev and not stop_event.is_set():
             log("резюм: добираю недобранные ранее страницы списка…")
             remaining = recover_incomplete(prev, fetch_page, ids)
@@ -1436,13 +1625,9 @@ def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=N
                 log(f"  ⚠ всё ещё недобрано страниц: {len(remaining)} (повтори прогон/BACKFILL_RESLICE=1)")
             return list(ids), None, remaining
         return list(ids), None, prev
-    if checkpoint.has_universe() and not RESLICE and not sliced_complete:
+    if has_universe and not RESLICE and not sliced_complete and stored_fingerprint == fingerprint:
         log("предыдущая нарезка НЕ завершилась (complete=0) — пере-нарезаю "
             "(собранные ранее id сохранены, done не теряется)")
-
-    base = {}
-    if PRICE_MIN or PRICE_MAX:
-        base["Price"] = ("range", PRICE_MIN, PRICE_MAX or PRICE_CAP)
 
     total = count_fn(base)
     log(f"эндпоинт {LIST_ENDPOINT.rsplit('/', 1)[-1]}: Count={total}")
@@ -1479,6 +1664,7 @@ def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=N
     ceiling_ref[0] = ceiling  # cap пагинации в collect_fn (предохранитель); порог листа — coverage
 
     log(f"нарезаю до перечислимых листьев (cap пагинации≈{ceiling}, "
+        f"pre-bisect >{PREBISECT_COUNT}, "
         f"порог листа — coverage ≥{(1 - COVERAGE_TOL) * 100:.0f}% от Count)…")
 
     # живые логи нарезки: каждые PROGRESS_SEC сек ИЛИ на каждый 25-й лист — текущий срез,
@@ -1511,7 +1697,8 @@ def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=N
         ids = discover_universe(count_fn, collect_fn, ceiling, _default_dims(),
                                 base_filters=base, progress=progress,
                                 on_leaf=checkpoint.add_universe, should_stop=stop_event.is_set,
-                                progress_guard=progress_guard)
+                                progress_guard=progress_guard,
+                                prebisect_count=PREBISECT_COUNT)
     except StopSlicing:
         sliced_ok = False
         ids = set(checkpoint.load_universe())
@@ -1547,6 +1734,7 @@ def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=N
         complete = (not incomplete) and cov_ok
         checkpoint.save_universe(ids, meta={"ceiling": ceiling, "count": total,
                                             "collected": len(ids),
+                                            "fingerprint": fingerprint,
                                             "complete": "1" if complete else "0",
                                             "ts": datetime.now(timezone.utc).isoformat()})
         checkpoint.save_incomplete(incomplete)
@@ -1559,18 +1747,27 @@ def build_universe(net_get, stats, checkpoint, stop_event, monitor=None, panic=N
 
 
 def write_results(stats, checkpoint, universe_n, done, failed, incomplete, wall, started_iso,
-                  target_n=None, gone=0, complete=None, run_done=None):
+                  target_n=None, gone=0, complete=None, run_done=None,
+                  discovery_sec=None, per_car_sec=None):
     codes, total_req, total_bytes = stats.snapshot()
 
     def c(k):
         return codes.get(k, 0)
     enc_blocked = c(403) + c(429)
     ban_rate = round(100.0 * enc_blocked / total_req, 2) if total_req else 0.0
+    run_count = run_done if run_done is not None else done
+    per_car_wall = per_car_sec if per_car_sec is not None else wall
     rep = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "started_utc": started_iso,
         "wall_clock_sec": round(wall, 1),
         "wall_clock_human": _fmt_dur(wall),
+        "discovery_sec": round(discovery_sec, 1) if discovery_sec is not None else None,
+        "discovery_human": _fmt_dur(discovery_sec) if discovery_sec is not None else None,
+        "per_car_sec": round(per_car_sec, 1) if per_car_sec is not None else None,
+        "per_car_human": _fmt_dur(per_car_sec) if per_car_sec is not None else None,
+        "validation_mode": bool(VALIDATE_CARS),
+        "validation_requested": VALIDATE_CARS or None,
         "universe_ids": universe_n,
         "universe_complete": (complete if complete is not None else not incomplete),
         "list_count_at_slice": int(checkpoint.get_meta("count") or 0),
@@ -1591,15 +1788,19 @@ def write_results(stats, checkpoint, universe_n, done, failed, incomplete, wall,
         "ban_rate_formula": "(#403 + #429) / requests_total * 100",
         "bytes_total": total_bytes,
         "bytes_total_mb": round(total_bytes / 1e6, 2),
-        # throughput по ЭТОМУ прогону (run_done), а не по накопленному done (иначе резюм врёт)
-        "throughput_cars_per_min": (round((run_done if run_done is not None else done) / (wall / 60.0), 2)
-                                    if wall > 0 and (run_done if run_done is not None else done) else 0.0),
-        "cars_done_this_run": run_done if run_done is not None else done,
+        # Per-car throughput excludes discovery; overall throughput keeps the old wall-clock view.
+        "throughput_cars_per_min": (round(run_count / (per_car_wall / 60.0), 2)
+                                    if per_car_wall > 0 and run_count else 0.0),
+        "overall_throughput_cars_per_min": (round(run_count / (wall / 60.0), 2)
+                                            if wall > 0 and run_count else 0.0),
+        "cars_done_this_run": run_count,
         "incomplete_list_pages": incomplete[:200],   # {q, offset} остаток недобранных страниц
         "incomplete_list_pages_count": len(incomplete),
         "config": {
             "workers": WORKERS, "timeout": TIMEOUT, "net_retries": NET_RETRIES,
             "list_limit": LIST_LIMIT, "max_cars": MAX_CARS,
+            "validate_cars": VALIDATE_CARS, "prebisect_count": PREBISECT_COUNT,
+            "leaf_slack_pages": LEAF_SLACK_PAGES,
             "price_min": PRICE_MIN, "price_max": PRICE_MAX,
         },
     }
@@ -1633,6 +1834,9 @@ def _install_redacting_excepthook():
 def main():
     if not BACKFILL_PROXY:
         sys.exit("[backfill] ПРЕРВАНО: не задан BACKFILL_PROXY_URL/PILOT_PROXY_URL/PROXY_URL в .env.")
+    if VALIDATE_CARS and MAX_CARS:
+        sys.exit("[backfill] ПРЕРВАНО: выбери только один режим: "
+                 "BACKFILL_VALIDATE_CARS или BACKFILL_MAX_CARS.")
 
     _install_redacting_excepthook()
     # in-process override прокси (нужен фабрике клиента). Файлы/плановый джоб не трогаются.
@@ -1688,8 +1892,14 @@ def main():
     started_iso = datetime.now(timezone.utc).isoformat()
     t0 = time.monotonic()
     try:
-        universe, _ceiling, incomplete = build_universe(net_get, stats, checkpoint, stop_event,
-                                                        monitor=monitor, panic=_panic)
+        discovery_t0 = time.monotonic()
+        if VALIDATE_CARS:
+            universe, _ceiling, incomplete = build_validation_sample(
+                net_get, checkpoint, stop_event, VALIDATE_CARS)
+        else:
+            universe, _ceiling, incomplete = build_universe(
+                net_get, stats, checkpoint, stop_event, monitor=monitor, panic=_panic)
+        discovery_sec = time.monotonic() - discovery_t0
         universe_n = len(universe)
         terminal = checkpoint.done_ids() | checkpoint.gone_ids()  # done + удалённые (404/410)
         pending = [i for i in universe if i not in terminal]
@@ -1698,10 +1908,15 @@ def main():
             pending.sort(reverse=True)
             pending = pending[:MAX_CARS]
             log(f"ОГРАНИЧЕННЫЙ прогон: BACKFILL_MAX_CARS={MAX_CARS} → беру {len(pending)} id")
+        validation_shortfall = bool(VALIDATE_CARS and len(pending) < VALIDATE_CARS)
+        if validation_shortfall:
+            log(f"  ⚠ validation sample короче цели: {len(pending)}/{VALIDATE_CARS} pending id")
         target = set(pending)  # что реально собираемся обработать в этом прогоне
-        log(f"вселенная={universe_n} терминально(готово+удалено)={len(terminal)} "
+        scope = "validation_sample" if VALIDATE_CARS else "вселенная"
+        log(f"{scope}={universe_n} терминально(готово+удалено)={len(terminal)} "
             f"к обработке={len(pending)}")
 
+        per_car_t0 = time.monotonic()
         run_done = 0  # собрано ИМЕННО в этом процессе (для честного throughput на резюме)
         if proxy_dead():
             # прокси умер ещё на нарезке → НЕ грайндим per-car (иначе тысячи failed + утечка потоков).
@@ -1723,6 +1938,7 @@ def main():
             log(f"добор упавших, проход {p + 1}/{RETRY_PASSES}: {len(retry)} id")
             d, _f = run_pool(retry, net_get, stats, checkpoint, stop_event, label=f"retry{p + 1}")
             run_done += d
+        per_car_sec = time.monotonic() - per_car_t0
 
         wall = time.monotonic() - t0
         done_set = checkpoint.done_ids()
@@ -1733,17 +1949,22 @@ def main():
         universe_complete = checkpoint.get_meta("complete", "0") == "1"
         rep = write_results(stats, checkpoint, universe_n, total_done, len(target_remaining),
                             incomplete, wall, started_iso, target_n=len(target), gone=total_gone,
-                            complete=universe_complete, run_done=run_done)
+                            complete=universe_complete, run_done=run_done,
+                            discovery_sec=discovery_sec, per_car_sec=per_car_sec)
         log("=" * 60)
         log(f"ИТОГ: готово {total_done} (цель {len(target)}, вселенная {universe_n}, "
             f"полная={universe_complete}), удалено(404/410) {total_gone}, "
             f"не добрано {len(target_remaining)}, недобрано страниц списка {len(incomplete)}, "
             f"бан-рейт {rep['ban_rate_pct']}%, {rep['bytes_total_mb']}MB, "
-            f"{rep['throughput_cars_per_min']} маш/мин, {rep['wall_clock_human']}")
+            f"per-car {rep['throughput_cars_per_min']} маш/мин, "
+            f"discovery={rep['discovery_human']} per-car={rep['per_car_human']} "
+            f"всего={rep['wall_clock_human']}")
         log(f"результат → {RESULTS_PATH}; чекпоинт → {CHECKPOINT_PATH} (резюмируемо)")
         log("=" * 60)
-        # успех = все целевые id терминальны (собраны/удалены), вселенная полна, не прерывали
-        return 0 if (not target_remaining and universe_complete and not stop_event.is_set()) else 1
+        # Validation intentionally leaves complete=0; its success gate is the requested bounded sample.
+        scope_ok = ((not VALIDATE_CARS and universe_complete)
+                    or (VALIDATE_CARS and not validation_shortfall))
+        return 0 if (not target_remaining and scope_ok and not stop_event.is_set()) else 1
     finally:
         checkpoint.close()
 

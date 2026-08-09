@@ -92,6 +92,28 @@ got_hi = backfill.discover_universe(
 assert got_hi == {1, 2, 3}, got_hi
 ok("discover_universe: дорогие машины выше 300k 만원 покрыты (PRICE_CAP поднят)")
 
+# ── Performance-only pre-bisect: do not paginate a known-large root slice ─────
+pre_inv = {i: (0 if i <= 100 else 1) for i in range(1, 201)}
+pre_collect_ranges = []
+
+
+def pre_count(filters):
+    spec = filters.get("Price", ("range", 0, 1))
+    return sum(spec[1] <= price <= spec[2] for price in pre_inv.values())
+
+
+def pre_collect(filters, cnt):
+    spec = filters["Price"]
+    pre_collect_ranges.append((spec[1], spec[2], cnt))
+    return {car_id for car_id, price in pre_inv.items() if spec[1] <= price <= spec[2]}
+
+
+pre_ids = backfill.discover_universe(
+    pre_count, pre_collect, ceiling=1000, dims=[("Price", 0, 1)], prebisect_count=100)
+assert pre_ids == set(pre_inv)
+assert pre_collect_ranges == [(0, 0, 100), (1, 1, 100)], pre_collect_ranges
+ok("discover_universe: pre-bisect делит Count>threshold до pagination, coverage листьев сохранён")
+
 # ── _coverage_ok: недобор vs Count ловится (high-фикс: complete учитывает покрытие) ──
 assert backfill._coverage_ok(100, 100) and backfill._coverage_ok(99, 100, tol=0.02)
 assert not backfill._coverage_ok(50, 100, tol=0.02)   # дыра 50% → НЕ complete
@@ -196,6 +218,27 @@ gids, gtrunc = gcollect({}, 80)          # устаревший cnt=80, реал
 assert len(gids) == 200 and gtrunc is False and ginc == [], (len(gids), gtrunc, ginc)
 ok("collect_fn: срез вырос (cnt устарел) → []-терминатор собирает весь хвост, не обрезает по cnt")
 
+# ── Per-leaf Count budget prevents a global-ceiling duplicate scan ───────────
+budget_offsets = []
+
+
+def budget_base(url, headers=None):
+    off, lim = _off(url)
+    budget_offsets.append(off)
+    if off < 1000:
+        rows = range(off, off + lim)
+    else:
+        rows = range(lim)  # full duplicate pages forever after all 1000 unique IDs
+    return 200, json.dumps({"SearchResults": [{"Id": i} for i in rows]})
+
+
+budget_net = backfill.make_net_get(budget_base, backfill.Stats(), 3, sleeper=lambda s: None)
+_, budget_collect, _ = backfill.make_list_io(budget_net, [12800], [])
+budget_ids, budget_truncated = budget_collect({}, 1000)
+assert budget_ids == set(range(1000)) and budget_truncated is False
+assert budget_offsets == list(range(0, 1200, 50)), budget_offsets  # 20 Count + 1 slack + 3 probes
+ok("collect_fn: leaf Count=1000 bounded до 24 pages при global ceiling=12800 (не 256)")
+
 
 # ── collect_fn: упёрлись в потолок, а за ним ЕСТЬ новые id (проба за cap нашла невиденные) ──────
 # ⇒ truncated=True ⇒ discover_universe НЕ примет лист по coverage (cnt устарел), а до-бисектит.
@@ -209,8 +252,8 @@ bnet = backfill.make_net_get(never_empty, backfill.Stats(), 3, sleeper=lambda s:
 binc = []
 _, bcollect, _ = backfill.make_list_io(bnet, [100], binc)   # потолок offset = 100
 bids, btrunc = bcollect({}, 80)   # устаревший cnt=80, но срез дорос выше потолка
-assert len(bids) == 100 and btrunc is True and binc == [], (len(bids), btrunc, binc)
-ok("collect_fn: потолок, за ним новые id (проба) → truncated=True (до-бисектит), incomplete не пишет")
+assert len(bids) == 250 and btrunc is True and binc == [], (len(bids), btrunc, binc)
+ok("collect_fn: probe сохраняет новые id + truncated=True (до-бисектит), incomplete не пишет")
 
 
 # ── collect_fn: потолок, но за ним только ДУБЛИ (плато sort=ModifiedDate) → truncated=False ──────
@@ -282,8 +325,8 @@ gnnet = backfill.make_net_get(dup_then_new, backfill.Stats(), 3, sleeper=lambda 
 gninc = []
 _, gncollect, _ = backfill.make_list_io(gnnet, [100], gninc)   # потолок = 100
 gngot, gntrunc = gncollect({}, 80)
-assert len(gngot) == 100 and gntrunc is True and gninc == [], (len(gngot), gntrunc, gninc)
-ok("collect_fn: дубли на потолке + новые id дальше → многостраничная проба ловит truncated=True")
+assert len(gngot) == 200 and gntrunc is True and gninc == [], (len(gngot), gntrunc, gninc)
+ok("collect_fn: дубли на потолке + новые id дальше → probe сохраняет новые id и ставит truncated=True")
 
 
 # ── ИНТЕГРАЦИЯ: реальные count_fn/collect_fn (make_list_io) + бэкенд-симулятор ПЛАТО ──────
@@ -455,6 +498,147 @@ assert backfill._coverage_ok(len(uids), len(BU))            # глобальны
 cp5.close()
 ok(f"build_universe e2e: probe→coverage-нарезка→полное покрытие {len(uids)}/{len(BU)}, complete='1'")
 
+# ── Missing Count must never become an empty complete universe ────────────────
+cpp_count = tempfile.mktemp(suffix=".db")
+cp_count = backfill.Checkpoint(cpp_count)
+missing_count_calls = {"n": 0}
+
+
+def missing_count_base(url, headers=None):
+    missing_count_calls["n"] += 1
+    return 200, json.dumps({"SearchResults": []})
+
+
+missing_count_net = backfill.make_net_get(missing_count_base, backfill.Stats(),
+                                           3, sleeper=lambda s: None)
+_old_sleep = backfill.time.sleep
+backfill.time.sleep = lambda s: None
+try:
+    try:
+        backfill.build_universe(missing_count_net, backfill.Stats(), cp_count, threading.Event())
+        assert False, "missing Count must fail loudly"
+    except backfill.ListFetchError as e:
+        assert "required Count" in str(e), str(e)
+finally:
+    backfill.time.sleep = _old_sleep
+assert missing_count_calls["n"] == max(5, backfill.NET_RETRIES)
+assert cp_count.get_meta("complete") == "0" and not cp_count.has_universe()
+cp_count.close()
+ok("build_universe: JSON без Count падает громко и не создаёт complete empty universe")
+
+# ── Fingerprint covers filters, endpoint, and discovery algorithm version ────
+_fp_default = backfill._universe_fingerprint({})
+assert _fp_default != backfill._universe_fingerprint({"Price": ("range", 1000, 1200)})
+_old_endpoint = backfill.LIST_ENDPOINT
+_old_algorithm = backfill.UNIVERSE_ALGORITHM_VERSION
+try:
+    backfill.LIST_ENDPOINT = _old_endpoint + "-alternate"
+    assert _fp_default != backfill._universe_fingerprint({})
+    backfill.LIST_ENDPOINT = _old_endpoint
+    backfill.UNIVERSE_ALGORITHM_VERSION = _old_algorithm + 1
+    assert _fp_default != backfill._universe_fingerprint({})
+finally:
+    backfill.LIST_ENDPOINT = _old_endpoint
+    backfill.UNIVERSE_ALGORITHM_VERSION = _old_algorithm
+ok("checkpoint fingerprint меняется вместе с filters/endpoint/algorithm")
+
+# ── A complete universe is reusable only when its fingerprint matches ────────
+cpp_fp = tempfile.mktemp(suffix=".db")
+cp_fp = backfill.Checkpoint(cpp_fp)
+cp_fp.save_universe([777], meta={"complete": "1", "fingerprint": "stale-fingerprint"})
+fp_calls = {"n": 0}
+
+
+def one_item_base(url, headers=None):
+    fp_calls["n"] += 1
+    off, lim = _off(url)
+    if lim == 1:
+        return 200, json.dumps({"Count": 1, "SearchResults": []})
+    rows = [{"Id": 888}] if off == 0 else []
+    return 200, json.dumps({"SearchResults": rows})
+
+
+fp_net = backfill.make_net_get(one_item_base, backfill.Stats(), 3, sleeper=lambda s: None)
+fp_ids, _fp_ceiling, fp_incomplete = backfill.build_universe(
+    fp_net, backfill.Stats(), cp_fp, threading.Event())
+assert fp_ids == [888] and fp_incomplete == []
+assert fp_calls["n"] > 0 and cp_fp.load_universe() == [888]
+assert cp_fp.get_meta("fingerprint") == backfill._universe_fingerprint({})
+fp_calls["n"] = 0
+fp_ids2, _fp_ceiling2, fp_incomplete2 = backfill.build_universe(
+    fp_net, backfill.Stats(), cp_fp, threading.Event())
+assert fp_ids2 == [888] and fp_incomplete2 == [] and fp_calls["n"] == 0
+cp_fp.close()
+ok("checkpoint: stale fingerprint пересобирает universe; совпавший fingerprint резюмится без сети")
+
+# ── RESLICE invalidates complete before an unhandled slicing failure ─────────
+cpp_reslice = tempfile.mktemp(suffix=".db")
+cp_reslice = backfill.Checkpoint(cpp_reslice)
+_old_reslice = backfill.RESLICE
+_old_offset_ceiling = backfill.OFFSET_CEILING
+_old_discover = backfill.discover_universe
+backfill.RESLICE = True
+backfill.OFFSET_CEILING = 50
+cp_reslice.save_universe([999], meta={
+    "complete": "1", "fingerprint": backfill._universe_fingerprint({})})
+cp_reslice.mark(42, "done")
+cp_reslice.flush()
+reslice_seen = {}
+
+
+def fail_reslice(*args, **kwargs):
+    reslice_seen["complete"] = cp_reslice.get_meta("complete")
+    reslice_seen["universe"] = cp_reslice.load_universe()
+    raise backfill.NeedMoreDimensions("forced regression failure")
+
+
+backfill.discover_universe = fail_reslice
+reslice_net = backfill.make_net_get(
+    lambda u, h=None: (200, json.dumps({"Count": 1, "SearchResults": []})),
+    backfill.Stats(), 3, sleeper=lambda s: None)
+try:
+    try:
+        backfill.build_universe(reslice_net, backfill.Stats(), cp_reslice, threading.Event())
+        assert False, "forced NeedMoreDimensions must escape"
+    except backfill.NeedMoreDimensions:
+        pass
+finally:
+    backfill.discover_universe = _old_discover
+    backfill.RESLICE = _old_reslice
+    backfill.OFFSET_CEILING = _old_offset_ceiling
+assert reslice_seen == {"complete": "0", "universe": []}
+assert cp_reslice.get_meta("complete") == "0" and cp_reslice.done_ids() == {42}
+cp_reslice.close()
+ok("RESLICE: complete/universe инвалидируются до нарезки; loud failure не оживляет старый checkpoint")
+
+# ── True bounded validation: Count + two pages, no full discovery/probe ───────
+cpp_validate = tempfile.mktemp(suffix=".db")
+cp_validate = backfill.Checkpoint(cpp_validate)
+validation_ids = list(range(9000, 8500, -1))
+validation_calls = []
+
+
+def validation_base(url, headers=None):
+    off, lim = _off(url)
+    validation_calls.append((off, lim))
+    if lim == 1:
+        return 200, json.dumps({"Count": len(validation_ids), "SearchResults": []})
+    page = validation_ids[off:off + lim]
+    return 200, json.dumps({"SearchResults": [{"Id": i} for i in page]})
+
+
+validation_net = backfill.make_net_get(
+    validation_base, backfill.Stats(), 3, sleeper=lambda s: None)
+validation_sample, validation_ceiling, validation_incomplete = backfill.build_validation_sample(
+    validation_net, cp_validate, threading.Event(), 100)
+assert validation_sample == validation_ids[:100]
+assert validation_calls == [(0, 1), (0, 50), (50, 50)], validation_calls
+assert validation_ceiling is None and validation_incomplete == []
+assert cp_validate.get_meta("complete") == "0" and cp_validate.get_meta("count") == "500"
+assert set(cp_validate.load_universe()) == set(validation_ids[:100])
+cp_validate.close()
+ok("validation mode: 100 ID берутся за Count+2 pages без probe/full universe; complete остаётся 0")
+
 
 # ── _count_for: Count по конкретному эндпоинту (сверка premium/general) ────────
 cnet = backfill.make_net_get(lambda u, h=None: (200, json.dumps({"Count": 999})), backfill.Stats(),
@@ -510,6 +694,34 @@ cp.add_universe([3, 4, 5])
 assert sorted(cp.load_universe()) == [1, 2, 3, 4, 5]
 cp.close()
 ok("Checkpoint: gone_ids, incomplete, complete-флаг, add_universe")
+
+# ── Results separate discovery/per-car timing and throughput ─────────────────
+cpp_report = tempfile.mktemp(suffix=".db")
+cp_report = backfill.Checkpoint(cpp_report)
+cp_report.set_meta("count", 1234)
+report_stats = backfill.Stats()
+for _ in range(10):
+    report_stats.record(200, 100)
+report_path = tempfile.mktemp(suffix=".json")
+_old_results_path = backfill.RESULTS_PATH
+backfill.RESULTS_PATH = report_path
+try:
+    phase_report = backfill.write_results(
+        report_stats, cp_report, universe_n=100, done=999, failed=0, incomplete=[],
+        wall=120.0, started_iso="2026-01-01T00:00:00+00:00", target_n=10,
+        complete=True, run_done=10, discovery_sec=90.0, per_car_sec=30.0)
+finally:
+    backfill.RESULTS_PATH = _old_results_path
+assert phase_report["discovery_sec"] == 90.0 and phase_report["per_car_sec"] == 30.0
+assert phase_report["throughput_cars_per_min"] == 20.0
+assert phase_report["overall_throughput_cars_per_min"] == 5.0
+assert phase_report["cars_done"] == 999 and phase_report["cars_done_this_run"] == 10
+cp_report.close()
+try:
+    os.remove(report_path)
+except OSError:
+    pass
+ok("results: discovery/per-car timings разделены; throughput использует per-car, overall — весь wall")
 
 # ── run_pool e2e: detail+ДТП+inspection, upsert=CARS_COLUMNS без description_ru ─
 captured = []
@@ -1269,7 +1481,28 @@ assert "id_извлечено=0" in _out and "SearchResults=2" in _out and "'id'
 assert "[COUNT]" in _out and "Count=2" in _out                       # count виден
 ok("BACKFILL_DEBUG_URLS: [COUNT]/[PAGE] печатают URL целиком+Count+id_извлечено+row_keys (ловит «200 но 0 id»)")
 
-for p in (cpp, cpp2, cpp3, cpp4, cpp5):
+# ── (ДИАГНОСТИКА → ФИКС) governor режет параллельность по СТОЙЛ-рейту (-1), не только по бану. ──────
+# Диагностика показала: дохлый пул прокси виснет как -1 (бан=0%), а старый governor держал conc высоким
+# → connect-timeout-шторм. Проверяем recent_stall_rate + чистую _throttle_target на РОВНО том сценарии. ─
+_ss = backfill.Stats(window=10)
+for _ in range(7):
+    _ss.record(-1, 0)                 # 7 обрывов (таймаут/low-speed/коннект)
+for _ in range(3):
+    _ss.record(200, 100)              # 3 успеха
+assert abs(_ss.recent_stall_rate() - 0.7) < 1e-9        # 70% обрывов
+assert _ss.recent_ban_rate() == 0.0                     # бан 0% (нет 403/429) — старый сигнал слеп
+# _throttle_target: высокий стойл при 0% бана РЕЖЕТ conc (наш баг), ниже 1 не режет, оба низких — поднимает
+assert backfill._throttle_target(8, 0.0, 0.73, 8) == 4  # обрывы 73%, бан 0 → режем вдвое
+assert backfill._throttle_target(4, 0.0, 0.73, 8) == 2
+assert backfill._throttle_target(2, 0.0, 0.73, 8) == 1
+assert backfill._throttle_target(1, 0.0, 0.99, 8) == 1  # ниже 1 не опускаем
+assert backfill._throttle_target(8, 0.10, 0.0, 8) == 4  # высокий бан по-прежнему режет (регресс прежнего)
+assert backfill._throttle_target(2, 0.0, 0.0, 8) == 3   # оба низкие → +1
+assert backfill._throttle_target(8, 0.0, 0.0, 8) == 8   # уже на максимуме → без изменений
+assert backfill._throttle_target(3, 0.0, 0.20, 8) == 3  # обрывы 20% < порога 30% и бан 0 но >LOW → держим
+ok("governor: recent_stall_rate + _throttle_target режут conc по обрывам (-1), не только по бану (фикс диагностики)")
+
+for p in (cpp, cpp2, cpp3, cpp4, cpp5, cpp_count, cpp_fp, cpp_reslice, cpp_validate, cpp_report):
     for suf in ("", "-wal", "-shm"):
         try:
             os.remove(p + suf)
