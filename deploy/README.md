@@ -82,3 +82,45 @@ memory, eth0 errors/drops, and Docker container restart/OOM counters. A successf
 show 100 completed target cars, zero target remaining, no 403/429 ban signal, proxy-only client
 selection, and stable VPN processes. Anything else stops the rollout; no automatic retry and no
 full backfill follow from a successful 100-car result.
+
+## Isolated scaling benchmarks after the one-worker PASS
+
+The optional two-worker and four-worker benchmarks reuse the installed application and root-owned
+proxy environment, but keep all SQLite/checkpoint/result files isolated from the first run and from
+each other:
+
+```text
+/var/lib/encar/bench-w2
+/var/lib/encar/bench-w4
+```
+
+Each unit still processes exactly 100 cars in validation mode, keeps the same CPU/RAM/IO limits,
+accepts no inbound connections, is not enabled, never restarts, and must be started at most once.
+Install both units without starting either one:
+
+```bash
+install -d -o encar -g encar -m 0700 /var/lib/encar/bench-w2
+install -d -o encar -g encar -m 0700 /var/lib/encar/bench-w4
+install -o root -g root -m 0644 /home/encar/encar-bench/encar-backfill-bench-w2.service /etc/systemd/system/encar-backfill-bench-w2.service
+install -o root -g root -m 0644 /home/encar/encar-bench/encar-backfill-bench-w4.service /etc/systemd/system/encar-backfill-bench-w4.service
+systemd-analyze verify /etc/systemd/system/encar-backfill-bench-w2.service /etc/systemd/system/encar-backfill-bench-w4.service
+systemctl daemon-reload
+```
+
+Run only the two-worker unit first:
+
+```bash
+systemctl start --no-block encar-backfill-bench-w2.service
+```
+
+The four-worker start is conditional on a completed two-worker PASS: 100/100 complete, zero failed
+and remaining cars, no 403/429 ban signal, no automatic retry, and stable VPN services/load/memory/
+interface counters before, during, and after the run. Only then may the administrator run exactly:
+
+```bash
+systemctl start --no-block encar-backfill-bench-w4.service
+```
+
+Neither benchmark authorizes a full backfill. Their final result JSON files are used to calculate
+measured worker scaling, projected full-catalog duration, and projected IPRoyal traffic before any
+traffic purchase decision.

@@ -1,0 +1,53 @@
+[Unit]
+Description=Encar isolated 100-car scaling benchmark (2 workers) through IPRoyal
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=encar
+Group=encar
+WorkingDirectory=/srv/encar/app
+EnvironmentFile=/etc/encar/backfill.env
+Environment=HOME=/var/lib/encar/bench-w2
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/env DB_BACKEND=sqlite BACKFILL_SQLITE_PATH=/var/lib/encar/bench-w2/encar.db BACKFILL_CHECKPOINT=/var/lib/encar/bench-w2/backfill_checkpoint.db BACKFILL_RESULTS=/var/lib/encar/bench-w2/backfill_results.json BACKFILL_WORKERS=2 BACKFILL_VALIDATE_CARS=100 BACKFILL_MAX_CARS=0 BACKFILL_PRICE_MIN=1000 BACKFILL_PRICE_MAX=1200 BACKFILL_RESLICE=0 /srv/encar/venv/bin/python3 /srv/encar/app/backfill.py
+
+UMask=0077
+Restart=no
+TimeoutStartSec=infinity
+Nice=10
+CPUQuota=40%
+CPUWeight=10
+MemoryHigh=512M
+MemoryMax=768M
+IOWeight=10
+TasksMax=64
+IOSchedulingClass=idle
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ProcSubset=pid
+ReadWritePaths=/var/lib/encar/bench-w2
+RemoveIPC=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SocketBindDeny=any
+SystemCallArchitectures=native
+
+[Install]
+# Deliberately not enabled: this benchmark requires an explicit operator decision.
