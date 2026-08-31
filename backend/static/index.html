@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Корейский авторынок — каталог</title>
+<style>
+  :root{--bg:#0f1115;--panel:#161b22;--line:#242a33;--txt:#e8eaed;--mut:#9aa0a6;
+        --acc:#3b82f6;--ok:#22c55e;--bad:#ef4444;--chip:#1b2330;}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);
+       color:var(--txt);font-size:14px}
+  header{padding:16px 22px;border-bottom:1px solid var(--line);display:flex;align-items:baseline;
+         gap:14px;flex-wrap:wrap;position:sticky;top:0;background:var(--bg);z-index:5}
+  header h1{font-size:18px;margin:0}
+  .sub{color:var(--mut);font-size:12.5px}
+  .fx{margin-left:auto;color:var(--mut);font-size:12px;background:var(--chip);
+      border:1px solid var(--line);padding:5px 10px;border-radius:7px}
+  .layout{display:flex;gap:18px;padding:18px 22px;align-items:flex-start}
+  .filters{width:250px;flex:none;background:var(--panel);border:1px solid var(--line);
+           border-radius:10px;padding:14px;position:sticky;top:70px}
+  .filters h3{margin:0 0 10px;font-size:13px;color:var(--mut);text-transform:uppercase;
+             letter-spacing:.04em}
+  .f{margin-bottom:12px}
+  .f label{display:block;font-size:12px;color:var(--mut);margin-bottom:4px}
+  .f input,.f select{width:100%;background:#0d1117;color:var(--txt);border:1px solid var(--line);
+                     border-radius:7px;padding:7px 9px;font-size:13px}
+  .row2{display:flex;gap:8px}
+  .chk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--txt)}
+  .btn{width:100%;background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px;
+       font-size:13px;cursor:pointer;margin-top:4px}
+  .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--mut);margin-top:8px}
+  main{flex:1;min-width:0}
+  .bar{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+  .bar .cnt{font-size:13px;color:var(--mut)}
+  .bar select{margin-left:auto;background:var(--panel);color:var(--txt);border:1px solid var(--line);
+             border-radius:7px;padding:7px 10px;font-size:13px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:11px;overflow:hidden;
+        cursor:pointer;transition:border-color .15s,transform .15s}
+  .card:hover{border-color:var(--acc);transform:translateY(-2px)}
+  .ph{aspect-ratio:4/3;background:#0d1117 center/cover no-repeat;display:flex;align-items:center;
+      justify-content:center;color:#39424e;font-size:12px}
+  .card .body{padding:11px 12px}
+  .card .ttl{font-size:14px;font-weight:600;margin:0 0 3px;line-height:1.25}
+  .card .yr{color:var(--mut);font-size:12px;margin-bottom:7px}
+  .prc{font-size:15px;font-weight:700}
+  .prc .krw{color:var(--mut);font-weight:400;font-size:12px;margin-left:6px}
+  .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+  .tag{background:var(--chip);border:1px solid var(--line);border-radius:6px;padding:3px 7px;
+       font-size:11px;color:#cdd2d8}
+  .badge{display:inline-flex;align-items:center;gap:5px;border-radius:6px;padding:3px 8px;
+         font-size:11px;font-weight:600;margin-top:9px}
+  .badge.ok{background:rgba(34,197,94,.12);color:#4ade80;border:1px solid rgba(34,197,94,.3)}
+  .badge.bad{background:rgba(239,68,68,.12);color:#f87171;border:1px solid rgba(239,68,68,.3)}
+  .pager{display:flex;gap:8px;justify-content:center;margin:22px 0;align-items:center}
+  .pager button{background:var(--panel);color:var(--txt);border:1px solid var(--line);
+               border-radius:7px;padding:7px 13px;cursor:pointer}
+  .pager button:disabled{opacity:.4;cursor:default}
+  /* modal */
+  .ov{position:fixed;inset:0;background:rgba(0,0,0,.72);display:none;align-items:flex-start;
+      justify-content:center;padding:30px 16px;overflow:auto;z-index:20}
+  .ov.on{display:flex}
+  .modal{background:var(--panel);border:1px solid var(--line);border-radius:14px;max-width:820px;
+         width:100%;overflow:hidden}
+  .modal .top{display:flex;justify-content:space-between;align-items:flex-start;padding:16px 18px;
+             border-bottom:1px solid var(--line)}
+  .modal .top h2{margin:0;font-size:18px}
+  .x{background:transparent;border:0;color:var(--mut);font-size:22px;cursor:pointer;line-height:1}
+  .gal{display:flex;gap:8px;overflow-x:auto;padding:14px 18px}
+  .gal img{height:150px;border-radius:8px;border:1px solid var(--line);cursor:zoom-in}
+  /* полноэкранный просмотр фото (лайтбокс) */
+  .lb{position:fixed;inset:0;background:rgba(0,0,0,.93);display:none;align-items:center;
+      justify-content:center;z-index:40;cursor:zoom-out}
+  .lb.on{display:flex}
+  .lb img{max-width:96vw;max-height:96vh;border-radius:6px;box-shadow:0 8px 40px rgba(0,0,0,.6)}
+  .lb .nav{position:absolute;top:0;bottom:0;width:20%;display:flex;align-items:center;
+           color:#fff;font-size:40px;opacity:.55;user-select:none}
+  .lb .nav:hover{opacity:1}
+  .lb .prev{left:0;justify-content:flex-start;padding-left:24px}
+  .lb .next{right:0;justify-content:flex-end;padding-right:24px}
+  .lb .cls{position:absolute;top:18px;right:26px;color:#fff;font-size:34px;opacity:.7}
+  .specs{display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;padding:6px 18px 14px}
+  .specs div{display:flex;justify-content:space-between;border-bottom:1px solid #1d232b;padding:6px 0}
+  .specs span{color:var(--mut)}
+  .desc{padding:6px 18px 18px;color:#c7ccd3;font-size:13px;line-height:1.5;white-space:pre-wrap}
+  .elig{margin:6px 18px 16px;padding:11px 13px;border-radius:9px;font-size:13px}
+  .elig.ok{background:rgba(34,197,94,.1);border:1px solid rgba(34,197,94,.25)}
+  .elig.bad{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.25)}
+  a.src{color:var(--acc);text-decoration:none;font-size:12.5px}
+  @media(max-width:720px){.layout{flex-direction:column}.filters{width:100%;position:static}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Корейский авторынок</h1>
+  <span class="sub">каталог инвентаря encar · на русском · с отметкой ввоза в РФ</span>
+  <span class="fx" id="fx">курс…</span>
+</header>
+
+<div class="layout">
+  <aside class="filters">
+    <h3>Фильтры</h3>
+    <div class="f"><label>Поиск (марка/модель)</label><input id="q" placeholder="Tesla, Genesis…"></div>
+    <div class="f"><label>Марка</label><select id="make"><option value="">любая</option></select></div>
+    <div class="f"><label>Топливо</label><select id="fuel"><option value="">любое</option></select></div>
+    <div class="f"><label>Коробка</label><select id="transmission"><option value="">любая</option></select></div>
+    <div class="f"><label>Регион</label><select id="region"><option value="">любой</option></select></div>
+    <div class="f"><label>Год</label><div class="row2">
+      <input id="year_min" type="number" placeholder="от"><input id="year_max" type="number" placeholder="до"></div></div>
+    <div class="f"><label>Цена, ₩</label><div class="row2">
+      <input id="price_min" type="number" placeholder="от"><input id="price_max" type="number" placeholder="до"></div></div>
+    <div class="f"><label>Пробег до, км</label><input id="mileage_max" type="number" placeholder="напр. 100000"></div>
+    <div class="f"><label class="chk"><input type="checkbox" id="eligible_only"> только проходные в РФ</label></div>
+    <button class="btn" onclick="applyFilters()">Применить</button>
+    <button class="btn ghost" onclick="resetFilters()">Сбросить</button>
+  </aside>
+
+  <main>
+    <div class="bar">
+      <span class="cnt" id="cnt">загрузка…</span>
+      <select id="sort" onchange="load(1)">
+        <option value="fresh">Сначала свежие</option>
+        <option value="price_asc">Цена ↑</option>
+        <option value="price_desc">Цена ↓</option>
+        <option value="year_desc">Год ↓</option>
+        <option value="year_asc">Год ↑</option>
+        <option value="mileage_asc">Пробег ↑</option>
+      </select>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div class="pager" id="pager"></div>
+  </main>
+</div>
+
+<div class="ov" id="ov" onclick="if(event.target===this)closeCard()">
+  <div class="modal" id="modal"></div>
+</div>
+
+<div class="lb" id="lb" onclick="if(event.target===this)closeZoom()">
+  <span class="cls" onclick="closeZoom()">×</span>
+  <div class="nav prev" onclick="navZoom(-1)">‹</div>
+  <img id="lbimg" alt="" onclick="event.stopPropagation()">
+  <div class="nav next" onclick="navZoom(1)">›</div>
+</div>
+
+<script>
+const API = "";  // тот же origin
+let FX = null, PAGE = 1, PAGE_SIZE = 24;
+let CUR_PHOTOS = [], LB_IDX = 0;   // фото текущей карточки + индекс в лайтбоксе
+
+const fmt = n => n==null ? "—" : n.toLocaleString("ru-RU");
+const krw = n => n==null ? "—" : fmt(n)+" ₩";
+const rub = n => n==null ? "—" : fmt(n)+" ₽";
+
+async function boot(){
+  const m = await (await fetch(API+"/api/meta")).json();
+  FX = m.fx;
+  document.getElementById("fx").textContent =
+    `₩→₽ ${FX.rate.toFixed(4)} · ${FX.date||""}`;
+  fillSelect("make", m.makes); fillSelect("fuel", m.fuels);
+  fillSelect("transmission", m.transmissions); fillSelect("region", m.regions);
+  load(1);
+}
+function fillSelect(id, opts){
+  const s = document.getElementById(id);
+  opts.forEach(o=>{const e=document.createElement("option");e.value=o.value;e.textContent=o.label;s.appendChild(e);});
+}
+function filterParams(){
+  const p = new URLSearchParams();
+  ["q","make","fuel","transmission","region","year_min","year_max","price_min","price_max","mileage_max"]
+    .forEach(k=>{const v=document.getElementById(k).value.trim();if(v)p.set(k,v);});
+  if(document.getElementById("eligible_only").checked)p.set("eligible_only","true");
+  p.set("sort", document.getElementById("sort").value);
+  p.set("page_size", PAGE_SIZE);
+  return p;
+}
+async function load(page){
+  PAGE = page;
+  const p = filterParams(); p.set("page", page);
+  document.getElementById("cnt").textContent = "загрузка…";
+  const r = await (await fetch(API+"/api/cars?"+p.toString())).json();
+  document.getElementById("cnt").textContent =
+    `найдено: ${fmt(r.total)}${r.eligible_only_note?" · "+r.eligible_only_note:""}`;
+  renderGrid(r.items);
+  renderPager(r.total, page);
+}
+function renderGrid(items){
+  const g = document.getElementById("grid"); g.innerHTML="";
+  if(!items.length){g.innerHTML="<div style='color:#9aa0a6'>Ничего не найдено под фильтры.</div>";return;}
+  items.forEach(c=>{
+    const d=document.createElement("div"); d.className="card"; d.onclick=()=>openCard(c.id);
+    const ph = c.photo
+      ? `<div class="ph" style="background-image:url('${c.photo}')"></div>`
+      : `<div class="ph">нет фото</div>`;
+    const badge = c.eligible
+      ? `<span class="badge ok">✓ проходит в РФ</span>`
+      : `<span class="badge bad">✕ не проходит</span>`;
+    d.innerHTML = ph + `<div class="body">
+      <div class="ttl">${c.make} ${c.model}</div>
+      <div class="yr">${c.year||"—"} · ${fmt(c.mileage)} км</div>
+      <div class="prc">${rub(c.price_rub)}<span class="krw">${krw(c.price_krw)}</span></div>
+      <div class="meta">
+        ${c.fuel?`<span class="tag">${c.fuel}</span>`:""}
+        ${c.transmission?`<span class="tag">${c.transmission}</span>`:""}
+        ${c.region?`<span class="tag">${c.region}</span>`:""}
+      </div>${badge}</div>`;
+    g.appendChild(d);
+  });
+}
+function renderPager(total, page){
+  const pages = Math.max(1, Math.ceil(total/PAGE_SIZE));
+  const el = document.getElementById("pager"); el.innerHTML="";
+  const mk=(t,pg,dis)=>{const b=document.createElement("button");b.textContent=t;b.disabled=dis;
+    b.onclick=()=>load(pg);return b;};
+  el.appendChild(mk("← назад", page-1, page<=1));
+  const span=document.createElement("span");span.style.color="#9aa0a6";
+  span.textContent=`стр. ${page} из ${pages}`;el.appendChild(span);
+  el.appendChild(mk("вперёд →", page+1, page>=pages));
+}
+async function openCard(id){
+  const c = await (await fetch(API+"/api/cars/"+id)).json();
+  CUR_PHOTOS = c.photos || [];
+  const gal = CUR_PHOTOS.map((u,i)=>`<img src="${u}" loading="lazy" onclick="zoomAt(${i})">`).join("") || "";
+  const spec = (k,v)=> v==null||v===""?"":`<div><span>${k}</span><b>${v}</b></div>`;
+  const e = c.eligibility;
+  const eligBox = `<div class="elig ${e.eligible?'ok':'bad'}">
+    <b>${e.eligible?'✓ Допустим к ввозу в РФ':'✕ Не проходит по таможне'}</b>
+    ${e.reasons&&e.reasons.length?"<br>"+e.reasons.join(" "):""}
+    ${e.note?"<br>"+e.note:""} ${e.age!=null?` · возраст ~${e.age} лет`:""}</div>`;
+  document.getElementById("modal").innerHTML = `
+    <div class="top"><h2>${c.make} ${c.model} · ${c.year||""}</h2>
+      <button class="x" onclick="closeCard()">×</button></div>
+    ${gal?`<div class="gal">${gal}</div>`:""}
+    <div style="padding:12px 18px 2px"><span class="prc">${rub(c.price_rub)}
+      <span class="krw">${krw(c.price_krw)}</span></span></div>
+    ${eligBox}
+    <div class="specs">
+      ${spec("Год", c.year_month||c.year)} ${spec("Пробег", c.mileage!=null?fmt(c.mileage)+" км":"")}
+      ${spec("Топливо", c.fuel)} ${spec("Коробка", c.transmission)}
+      ${spec("Цвет", c.color)} ${spec("Объём, cc", c.displacement)}
+      ${spec("Мест", c.seat_count)} ${spec("Регион", c.region)}
+      ${spec("Тип", c.car_type)} ${spec("Просмотры", c.view_count)}
+    </div>
+    ${c.description?`<div class="desc">${c.description}</div>`:""}
+    <div style="padding:0 18px 18px"><a class="src" href="${c.url}" target="_blank">
+      Первоисточник на encar ↗</a></div>`;
+  document.getElementById("ov").classList.add("on");
+}
+function closeCard(){document.getElementById("ov").classList.remove("on");}
+function zoomAt(i){
+  if(!CUR_PHOTOS.length)return;
+  LB_IDX=(i+CUR_PHOTOS.length)%CUR_PHOTOS.length;
+  document.getElementById("lbimg").src=CUR_PHOTOS[LB_IDX];
+  const lb=document.getElementById("lb");
+  lb.querySelectorAll(".nav").forEach(n=>n.style.display=CUR_PHOTOS.length>1?"flex":"none");
+  lb.classList.add("on");
+}
+function navZoom(d){zoomAt(LB_IDX+d);}
+function closeZoom(){document.getElementById("lb").classList.remove("on");}
+function lbOpen(){return document.getElementById("lb").classList.contains("on");}
+function applyFilters(){load(1);}
+function resetFilters(){
+  ["q","year_min","year_max","price_min","price_max","mileage_max"].forEach(k=>document.getElementById(k).value="");
+  ["make","fuel","transmission","region"].forEach(k=>document.getElementById(k).value="");
+  document.getElementById("eligible_only").checked=false;
+  document.getElementById("sort").value="fresh";
+  load(1);
+}
+document.addEventListener("keydown",e=>{
+  if(lbOpen()){
+    if(e.key==="Escape")closeZoom();
+    else if(e.key==="ArrowLeft")navZoom(-1);
+    else if(e.key==="ArrowRight")navZoom(1);
+  }else if(e.key==="Escape")closeCard();
+});
+boot();
+</script>
+</body>
+</html>

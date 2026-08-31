@@ -1,0 +1,4 @@
+# Продуктовый бэкенд (FastAPI). Слой сбора данных ставит зависимости из корневого requirements.txt.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+# pg8000 (Postgres) уже в корневом requirements.txt — переиспользуется для доступа к БД.

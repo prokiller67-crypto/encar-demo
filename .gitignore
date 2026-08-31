@@ -30,6 +30,10 @@ web/.vercel/
 __pycache__/
 *.pyc
 
+# frontend dependencies and production build
+frontend/node_modules/
+frontend/dist/
+
 # pytest
 .pytest_cache/
 
