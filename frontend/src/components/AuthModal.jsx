@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { register, login } from '../api.js'
+import { login } from '../api.js'
 
-// Вход / регистрация. onSuccess({token, user}) — наверх; там сохраняем токен и пользователя.
+// Login only. Accounts are provisioned by the server operator.
 export default function AuthModal({ onClose, onSuccess }) {
-  const [mode, setMode] = useState('login')   // 'login' | 'register'
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [err, setErr] = useState(null)
@@ -13,8 +12,7 @@ export default function AuthModal({ onClose, onSuccess }) {
     e.preventDefault()
     setErr(null); setBusy(true)
     try {
-      const fn = mode === 'login' ? login : register
-      const res = await fn(email.trim(), password)
+      const res = await login(email.trim(), password)
       onSuccess(res)
     } catch (e2) {
       setErr(String(e2.message || e2))
@@ -27,7 +25,7 @@ export default function AuthModal({ onClose, onSuccess }) {
     <div className="ov" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal authmodal">
         <div className="top">
-          <h2>{mode === 'login' ? 'Вход' : 'Регистрация'}</h2>
+          <h2>Вход</h2>
           <button className="x" onClick={onClose}>×</button>
         </div>
         <form onSubmit={submit} className="authform">
@@ -41,14 +39,9 @@ export default function AuthModal({ onClose, onSuccess }) {
           </label>
           {err && <div className="autherr">{err}</div>}
           <button className="btn" type="submit" disabled={busy}>
-            {busy ? '…' : mode === 'login' ? 'Войти' : 'Зарегистрироваться'}
+            {busy ? '…' : 'Войти'}
           </button>
         </form>
-        <div className="authswitch">
-          {mode === 'login'
-            ? <>Нет аккаунта? <button onClick={() => { setMode('register'); setErr(null) }}>Регистрация</button></>
-            : <>Уже есть аккаунт? <button onClick={() => { setMode('login'); setErr(null) }}>Войти</button></>}
-        </div>
       </div>
     </div>
   )

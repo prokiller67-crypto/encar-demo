@@ -150,8 +150,6 @@ a.src { color: var(--acc); text-decoration: none; font-size: 12.5px; }
 .authform .btn { width: 100%; margin-top: 4px; padding: 10px; }
 .autherr { background: rgba(239,68,68,.12); color: #f87171; border: 1px solid rgba(239,68,68,.3);
   border-radius: 7px; padding: 8px 10px; font-size: 12.5px; }
-.authswitch { padding: 8px 18px 18px; color: var(--mut); font-size: 13px; text-align: center; }
-.authswitch button { background: none; border: 0; color: var(--acc); cursor: pointer; font-size: 13px; }
 
 /* подборки */
 .collist { padding: 8px 18px 18px; }

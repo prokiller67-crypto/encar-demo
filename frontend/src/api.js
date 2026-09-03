@@ -34,7 +34,6 @@ export function fetchCars(params) {
 }
 
 // аккаунты
-export const register = (email, password) => req('/api/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) })
 export const login = (email, password) => req('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })
 export const fetchMe = () => req('/api/auth/me')
 

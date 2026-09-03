@@ -35,6 +35,7 @@ class ProductApiSmokeTest(unittest.TestCase):
             "DB_PATH": str(cls.db_path),
             "CORS_ORIGINS": "http://127.0.0.1:5173",
         })
+        cls.env = env
         cls.process = subprocess.Popen(
             [
                 sys.executable, "-m", "uvicorn", "backend.main:app",
@@ -154,9 +155,24 @@ class ProductApiSmokeTest(unittest.TestCase):
         self._request("/api/favorites", expected=401)
 
         creds = {"email": "smoke@example.test", "password": "secret123"}
-        registered = self._request("/api/auth/register", "POST", creds)
-        token = registered["token"]
-        self._request("/api/auth/register", "POST", creds, expected=409)
+        schema = self._request("/openapi.json")
+        self.assertNotIn("/api/auth/register", schema["paths"])
+        self._request("/api/auth/register", "POST", creds, expected=405)
+        provisioned = subprocess.run(
+            [
+                sys.executable, "-m", "backend.create_user",
+                "--email", creds["email"], "--password-stdin",
+            ],
+            cwd=ROOT,
+            env=self.env,
+            input=creds["password"] + "\n",
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(provisioned.returncode, 0, provisioned.stderr)
+        logged_in = self._request("/api/auth/login", "POST", creds)
+        token = logged_in["token"]
         me = self._request("/api/auth/me", token=token)
         self.assertEqual(me["email"], creds["email"])
         self._request("/api/favorites/999999", "POST", token=token, expected=404)

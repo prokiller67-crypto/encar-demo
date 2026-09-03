@@ -215,20 +215,9 @@ def car_card(car_id: int, uid: int = Depends(get_uid)):
     return card
 
 
-# ─────────────────────────── аккаунты (заявка, п.1) ──────────────────────────
+# ─────────────────────────── accounts ────────────────────────────────────────
 def _auth_response(uid, email):
     return {"token": auth.make_token(uid), "user": {"id": uid, "email": email}}
-
-
-@app.post("/api/auth/register")
-def register(c: Creds):
-    email = (c.email or "").strip().lower()
-    if "@" not in email or len(c.password or "") < 6:
-        raise HTTPException(status_code=400, detail="Нужен email и пароль от 6 символов")
-    uid = userdb.create_user(email, auth.hash_password(c.password))
-    if uid is None:
-        raise HTTPException(status_code=409, detail="Такой email уже зарегистрирован")
-    return _auth_response(uid, email)
 
 
 @app.post("/api/auth/login")
