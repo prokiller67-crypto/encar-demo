@@ -35,6 +35,7 @@ export default function App() {
   const [authOpen, setAuthOpen] = useState(false)
   const [collectionsOpen, setCollectionsOpen] = useState(false)
   const [view, setView] = useState('catalog')   // 'catalog' | 'favorites'
+  const hasActiveFilters = Object.values(filters).some((value) => value !== '' && value !== false && value != null)
 
   useEffect(() => { fetchMeta().then(setMeta).catch((e) => setError(String(e))) }, [])
   useEffect(() => {
@@ -126,10 +127,15 @@ export default function App() {
             )}
           </div>
 
-          {!error && (
+          {!error && !loading && (
             <CarGrid items={data.items} onOpen={setSelectedId}
                      onToggleCompare={toggleCompare} compareIds={compareIds}
-                     onToggleFav={toggleFavorite} />
+                     onToggleFav={toggleFavorite}
+                     emptyText={view === 'favorites'
+                       ? 'В избранном пока нет автомобилей.'
+                       : hasActiveFilters
+                         ? 'Ничего не найдено под выбранные фильтры.'
+                         : 'Каталог готов. Объявления появятся после загрузки данных.'} />
           )}
           {!error && view === 'catalog' && data.total > 0 && (
             <Pager total={data.total} page={page} pageSize={PAGE_SIZE} onPage={setPage} />

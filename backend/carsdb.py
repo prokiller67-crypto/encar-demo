@@ -192,3 +192,14 @@ def price_year_bounds():
         return {"price_min": pmin, "price_max": pmax, "year_min": ymin, "year_max": ymax, "total": n}
     finally:
         con.close()
+
+
+def health_status():
+    """Check the real database connection and return a safe readiness summary."""
+    con = _connect()
+    try:
+        cur = con.cursor()
+        cur.execute("SELECT COUNT(*) FROM cars")
+        return {"inventory_count": cur.fetchone()[0]}
+    finally:
+        con.close()

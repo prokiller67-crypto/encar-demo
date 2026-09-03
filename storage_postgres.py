@@ -49,6 +49,17 @@ def init():
             cur.execute(f"ALTER TABLE cars ADD COLUMN IF NOT EXISTS {c} {_pgtype(c)}")
         # description_ru — ВНЕ CARS_COLUMNS (кэш перевода, скрейпер не трогает)
         cur.execute("ALTER TABLE cars ADD COLUMN IF NOT EXISTS description_ru text")
+        for name, column in (
+            ("idx_cars_modify_dt", "modify_dt"),
+            ("idx_cars_make", "make"),
+            ("idx_cars_price", "price"),
+            ("idx_cars_year", "year"),
+            ("idx_cars_mileage", "mileage"),
+            ("idx_cars_fuel", "fuel"),
+            ("idx_cars_transmission", "transmission"),
+            ("idx_cars_car_type", "car_type"),
+        ):
+            cur.execute(f"CREATE INDEX IF NOT EXISTS {name} ON cars ({column})")
         conn.commit()
     finally:
         conn.close()

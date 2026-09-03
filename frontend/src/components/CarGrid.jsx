@@ -34,8 +34,8 @@ function Card({ c, onOpen, onToggleCompare, comparing, onToggleFav }) {
   )
 }
 
-export default function CarGrid({ items, onOpen, onToggleCompare, compareIds, onToggleFav }) {
-  if (!items.length) return <div className="state">Ничего не найдено под фильтры.</div>
+export default function CarGrid({ items, onOpen, onToggleCompare, compareIds, onToggleFav, emptyText }) {
+  if (!items.length) return <div className="state">{emptyText}</div>
   return (
     <div className="grid">
       {items.map((c) => (

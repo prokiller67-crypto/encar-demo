@@ -21,11 +21,29 @@ def _load_env():
 
 _load_env()
 
+# Runtime mode for the product API. Production enables fail-closed checks in
+# modules that handle secrets. Local scripts keep working without extra setup.
+APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
+
+
+def _csv_env(name, default=""):
+    return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
+
+
+# The React bundle is served by FastAPI on the same origin in production, so
+# CORS is normally unnecessary there. Local Vite origins are allowed by default.
+CORS_ORIGINS = _csv_env(
+    "CORS_ORIGINS",
+    "http://127.0.0.1:5173,http://localhost:5173",
+)
+
 # ── База данных (одна на всех: скрейпер, report, view) ──────────────────────
 # Бэкенд выбирается одним флагом. SQLite — дефолт; 'postgres' включается в Фазе B
 # сменой этого значения (+ POSTGRES_URL в .env). Весь доступ — через storage.py.
 DB_BACKEND = os.environ.get("DB_BACKEND", "postgres")
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "encar.db")
+DB_PATH = os.path.abspath(os.path.expanduser(os.environ.get(
+    "DB_PATH", os.path.join(os.path.dirname(os.path.abspath(__file__)), "encar.db")
+)))
 # Строка подключения Postgres — ТОЛЬКО из .env (секрет). Дефолт — локальный compose.
 POSTGRES_URL = os.environ.get(
     "POSTGRES_URL", "postgresql://encar:encar@localhost:5432/encar"

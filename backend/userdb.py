@@ -52,6 +52,11 @@ def init():
     _exec(f"""CREATE TABLE IF NOT EXISTS collections (
         id {_PK}, user_id INTEGER NOT NULL, name TEXT NOT NULL, filter_json TEXT,
         notify INTEGER DEFAULT 0, seen_max_id INTEGER DEFAULT 0, created_at TEXT)""")
+    _exec("CREATE INDEX IF NOT EXISTS idx_favorites_user_created "
+          "ON favorites (user_id, created_at)")
+    _exec("CREATE INDEX IF NOT EXISTS idx_notes_user ON notes (user_id)")
+    _exec("CREATE INDEX IF NOT EXISTS idx_collections_user_created "
+          "ON collections (user_id, created_at)")
 
 
 # ── аккаунты ──────────────────────────────────────────────────────────────────

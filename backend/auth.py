@@ -11,9 +11,20 @@ import os
 import secrets
 import time
 
-import config  # noqa: F401 — загружает корневой .env до чтения APP_SECRET
+import config  # noqa: F401 -- loads the root .env before APP_SECRET is read
 
-SECRET = os.environ.get("APP_SECRET") or secrets.token_urlsafe(32)
+
+def _load_secret():
+    value = os.environ.get("APP_SECRET", "")
+    if config.APP_ENV == "production":
+        if not value:
+            raise RuntimeError("APP_SECRET is required when APP_ENV=production")
+        if len(value) < 32:
+            raise RuntimeError("APP_SECRET must contain at least 32 characters in production")
+    return value or secrets.token_urlsafe(32)
+
+
+SECRET = _load_secret()
 TOKEN_TTL = 30 * 24 * 3600          # токен живёт 30 дней
 _PBKDF2_ROUNDS = 200_000
 

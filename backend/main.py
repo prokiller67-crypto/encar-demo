@@ -12,11 +12,12 @@
 import json
 import os
 import sys
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _ROOT = os.path.dirname(_HERE)
@@ -29,12 +30,25 @@ import carsdb as db  # noqa: E402  — доступ к таблице cars (cars
 import eligibility  # noqa: E402  — проходимость ввоза в РФ
 import fx          # noqa: E402  — курс ₩→₽
 import i18n_ru     # noqa: E402  — перевод энумов/марок/моделей на русский (корневой модуль)
+import storage     # noqa: E402  -- initializes the inventory schema before API startup
 import userdb      # noqa: E402  — аккаунты/избранное/заметки/подборки
 
-app = FastAPI(title="Korean Cars Catalog API", version="0.2.0")
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Fail startup if the database is unavailable; initialize additive schemas once."""
+    storage.init()
+    userdb.init()
+    yield
+
+
+app = FastAPI(title="Korean Cars Catalog API", version="0.3.0", lifespan=lifespan)
 app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
-userdb.init()      # идемпотентно создаёт таблицы пользовательских данных
+    CORSMiddleware,
+    allow_origins=db.config.CORS_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 
 # ── аутентификация (зависимости) ─────────────────────────────────────────────
@@ -52,17 +66,17 @@ def require_uid(uid: int = Depends(get_uid)):
 
 
 class Creds(BaseModel):
-    email: str
-    password: str
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=6, max_length=256)
 
 
 class NoteIn(BaseModel):
-    text: str = ""
+    text: str = Field(default="", max_length=5000)
 
 
 class CollectionIn(BaseModel):
-    name: str
-    filters: dict = {}
+    name: str = Field(min_length=1, max_length=100)
+    filters: dict = Field(default_factory=dict)
     notify: bool = False
 
 
@@ -135,7 +149,16 @@ def _serialize_card(row):
 # ───────────────────────────── маршруты API ─────────────────────────────────
 @app.get("/api/health")
 def health():
-    return {"ok": True, "backend": db.config.DB_BACKEND}
+    try:
+        return {"ok": True, "backend": db.config.DB_BACKEND, **db.health_status()}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="База данных недоступна") from exc
+
+
+@app.get("/api/live")
+def live():
+    """Process liveness without touching external dependencies."""
+    return {"ok": True}
 
 
 @app.get("/api/meta")
@@ -239,6 +262,8 @@ def favorites(uid: int = Depends(require_uid)):
 
 @app.post("/api/favorites/{car_id}")
 def add_favorite(car_id: int, uid: int = Depends(require_uid)):
+    if not db.get_car(car_id):
+        raise HTTPException(status_code=404, detail="Автомобиль не найден")
     userdb.add_favorite(uid, car_id)
     return {"ok": True, "is_favorite": True}
 
@@ -252,6 +277,8 @@ def remove_favorite(car_id: int, uid: int = Depends(require_uid)):
 # ─────────────────────────── заметки (заявка, п.9) ───────────────────────────
 @app.put("/api/notes/{car_id}")
 def set_note(car_id: int, body: NoteIn, uid: int = Depends(require_uid)):
+    if not db.get_car(car_id):
+        raise HTTPException(status_code=404, detail="Автомобиль не найден")
     userdb.set_note(uid, car_id, body.text)
     return {"ok": True, "text": (body.text or "").strip() or None}
 
@@ -298,10 +325,12 @@ def collection_seen(cid: int, uid: int = Depends(require_uid)):
     return {"ok": True}
 
 
-# ── статика на '/': предпочитаем собранный React (frontend/dist); иначе ванильное превью (static/).
-# React обращается к /api относительными путями → на одном origin с API работает без прокси и CORS
-# (нужно для деплоя одним сервером + туннелем).
+# Serve only the built React app at '/'. The legacy preview used innerHTML with
+# catalog data, so it is deliberately excluded. The API still runs without a build.
 _DIST = os.path.join(_ROOT, "frontend", "dist")
-_STATIC = _DIST if os.path.isdir(_DIST) else os.path.join(_HERE, "static")
-if os.path.isdir(_STATIC):
-    app.mount("/", StaticFiles(directory=_STATIC, html=True), name="static")
+if os.path.isdir(_DIST):
+    app.mount("/", StaticFiles(directory=_DIST, html=True), name="frontend")
+else:
+    @app.get("/", include_in_schema=False)
+    def frontend_not_built():
+        return {"service": "encar-catalog-api", "frontend": "not-built"}

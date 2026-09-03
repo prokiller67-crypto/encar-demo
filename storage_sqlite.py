@@ -40,6 +40,17 @@ def init():
         # description_ru — ВНЕ CARS_COLUMNS (кэш перевода, скрейпер не трогает)
         if "description_ru" not in have:
             conn.execute("ALTER TABLE cars ADD COLUMN description_ru TEXT")
+        for name, column in (
+            ("idx_cars_modify_dt", "modify_dt"),
+            ("idx_cars_make", "make"),
+            ("idx_cars_price", "price"),
+            ("idx_cars_year", "year"),
+            ("idx_cars_mileage", "mileage"),
+            ("idx_cars_fuel", "fuel"),
+            ("idx_cars_transmission", "transmission"),
+            ("idx_cars_car_type", "car_type"),
+        ):
+            conn.execute(f"CREATE INDEX IF NOT EXISTS {name} ON cars ({column})")
         conn.commit()
     finally:
         conn.close()
