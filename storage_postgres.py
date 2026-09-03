@@ -4,11 +4,9 @@
 через ADD COLUMN IF NOT EXISTS — доводит существующую таблицу до полного набора.
 """
 import json
-from urllib.parse import urlparse
-
-import pg8000.dbapi
 
 import config
+import postgres_connection
 import storage
 
 
@@ -23,12 +21,7 @@ def _pgtype(col):
 
 
 def _conn():
-    u = urlparse(config.POSTGRES_URL)
-    return pg8000.dbapi.connect(
-        user=u.username or "encar", password=u.password or "encar",
-        host=u.hostname or "localhost", port=u.port or 5432,
-        database=(u.path or "/encar").lstrip("/") or "encar",
-    )
+    return postgres_connection.connect(config.POSTGRES_URL)
 
 
 def init():

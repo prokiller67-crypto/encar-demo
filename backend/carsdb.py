@@ -20,6 +20,7 @@ for _p in (_HERE, _ROOT):
 
 import config  # noqa: E402  — DB_BACKEND / POSTGRES_URL / DB_PATH (+ _load_env при импорте)
 import eligibility  # noqa: E402  — SQL-предикат проходимости (тот же порог, что на карточке)
+import postgres_connection  # noqa: E402  — единая настройка pg8000/SSL
 
 
 def _is_pg():
@@ -32,13 +33,7 @@ PH = "%s" if _is_pg() else "?"
 
 def _connect():
     if _is_pg():
-        import pg8000.dbapi
-        from urllib.parse import urlparse
-        u = urlparse(config.POSTGRES_URL)
-        return pg8000.dbapi.connect(
-            user=u.username, password=u.password,
-            host=u.hostname, port=u.port or 5432,
-            database=(u.path or "/").lstrip("/"))
+        return postgres_connection.connect(config.POSTGRES_URL)
     import sqlite3
     con = sqlite3.connect(config.DB_PATH)
     con.row_factory = sqlite3.Row

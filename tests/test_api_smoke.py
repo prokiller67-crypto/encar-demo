@@ -10,6 +10,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 
@@ -89,7 +90,7 @@ class ProductApiSmokeTest(unittest.TestCase):
 
     @classmethod
     def _insert_car(cls, car_id, model):
-        with sqlite3.connect(cls.db_path) as con:
+        with closing(sqlite3.connect(cls.db_path)) as con:
             con.execute(
                 """INSERT INTO cars (
                     id, make, manufacturer_en, model, model_group_en, year,
@@ -102,6 +103,7 @@ class ProductApiSmokeTest(unittest.TestCase):
                     "서울", "[]", "Test description", "2026-09-03T12:00:00Z",
                 ),
             )
+            con.commit()
 
     @classmethod
     def _request(cls, path, method="GET", payload=None, token=None, expected=200):

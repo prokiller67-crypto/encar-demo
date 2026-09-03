@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: encar-demo-nizhevyasov
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_SECRET
+        generateValue: true
+      - key: DB_BACKEND
+        value: postgres
+      - key: POSTGRES_URL
+        sync: false
+      - key: CORS_ORIGINS
+        value: ""

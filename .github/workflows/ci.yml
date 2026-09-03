@@ -24,7 +24,7 @@ jobs:
         run: pip install -r requirements.txt -r backend/requirements.txt
 
       - name: Compile Python modules
-        run: python -m compileall -q backend tests config.py storage.py storage_sqlite.py storage_postgres.py
+        run: python -m compileall -q backend tests config.py storage.py storage_sqlite.py storage_postgres.py postgres_connection.py
 
       - name: Test backfill logic offline
         run: python test_backfill.py
@@ -39,8 +39,8 @@ jobs:
         working-directory: frontend
         run: npm ci && npm run build
 
-      - name: Test bundled product flow
-        run: python tests/test_api_smoke.py
+      - name: Test product and deployment helpers
+        run: python -m unittest discover -s tests -p "test_*.py"
 
       - name: Validate production Compose file
         env:
