@@ -63,6 +63,7 @@ def upsert_cars(rows):
     collist = ", ".join(cols)
     placeholders = ", ".join(["%s"] * len(cols))
     updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in ("id", "first_seen"))
+    updates += ", description_ru=CASE WHEN cars.description IS DISTINCT FROM excluded.description THEN NULL ELSE cars.description_ru END"
     sql = (f"INSERT INTO cars ({collist}) VALUES ({placeholders}) "
            f"ON CONFLICT (id) DO UPDATE SET {updates}")
     conn = _conn()
@@ -110,6 +111,29 @@ def update_description_ru(car_id, text):
         cur = conn.cursor()
         cur.execute("UPDATE cars SET description_ru=%s WHERE id=%s", (text, car_id))
         conn.commit()
+    finally:
+        conn.close()
+
+
+def description_rows():
+    conn = _conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("SET TRANSACTION READ ONLY")
+        cur.execute("SELECT id,description,description_ru FROM cars ORDER BY id")
+        return [dict(zip(("id", "description", "description_ru"), row)) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def save_description_translation(car_id, original, translated):
+    conn = _conn()
+    try:
+        cur = conn.cursor()
+        cur.execute("UPDATE cars SET description_ru=%s WHERE id=%s AND description=%s "
+                    "AND coalesce(btrim(description_ru),'')=''", (translated, car_id, original))
+        conn.commit()
+        return cur.rowcount == 1
     finally:
         conn.close()
 

@@ -21,25 +21,33 @@ jobs:
           cache: pip
 
       - name: Install Python dependencies
-        run: pip install -r requirements.txt -r backend/requirements.txt
+        run: pip install --require-hashes -r backend/requirements.lock -r deploy/server/requirements-runner.lock -r tests/requirements.lock
 
       - name: Compile Python modules
-        run: python -m compileall -q backend tests config.py storage.py storage_sqlite.py storage_postgres.py postgres_connection.py
+        run: python -m compileall -q backend tests deploy/server config.py storage.py storage_sqlite.py storage_postgres.py postgres_connection.py refresh.py translate.py
 
       - name: Test backfill logic offline
         run: python test_backfill.py
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
       - name: Build React application
         working-directory: frontend
-        run: npm ci && npm run build
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Test printable cards
+        working-directory: frontend
+        run: npm test
 
       - name: Test product and deployment helpers
+        env:
+          HTTPS_PROXY: http://127.0.0.1:9
+          HTTP_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1
         run: python -m unittest discover -s tests -p "test_*.py"
 
       - name: Validate production Compose file
@@ -47,3 +55,9 @@ jobs:
           APP_SECRET: test-only-secret-with-at-least-32-characters
           POSTGRES_PASSWORD: test-only-postgres-password
         run: docker compose -f compose.production.yml config --quiet
+
+      - name: Build and test the isolated server stack
+        run: |
+          python deploy/server/manage.py --env-file /tmp/encar-ci/.env init --domain ci.example.test --release ci
+          python deploy/server/manage.py --env-file /tmp/encar-ci/.env --project encar-test-build build
+          python tests/server_smoke.py --release ci

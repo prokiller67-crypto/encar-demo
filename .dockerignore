@@ -23,3 +23,13 @@ web/index.html
 web/assets
 
 docs/PROJECT_CONTEXT.md
+output/
+OLD/
+.local*/
+deploy/server/.env*
+deploy/server/proxy.env
+deploy/server/translation.env
+deploy/server/generated/
+deploy/server/backups/
+catalog_refresh_checkpoint*
+**/__pycache__/

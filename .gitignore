@@ -1,6 +1,7 @@
 # секреты — только локально
 .env
 .env.bak*
+deploy/server/translation.env
 
 # pilot.py — локальные ЗАМЕРЫ (не код, не в репо): результаты + churn-снапшот
 pilot_results*.json
@@ -9,6 +10,7 @@ pilot_churn_snapshot*.json
 # backfill.py — локальные артефакты (чекпоинт резюмируемости + результаты)
 backfill_checkpoint*
 backfill_results*.json
+catalog_refresh_checkpoint*
 
 # генерируемые артефакты вьюера/образца (снимки, не код)
 report.html
@@ -42,3 +44,13 @@ frontend/dist/
 *.old_*
 
 docs/PROJECT_CONTEXT.md
+
+# Server secrets, rendered configuration and private database backups
+deploy/server/.env
+deploy/server/.env.before-*
+deploy/server/proxy.env
+deploy/server/generated/
+deploy/server/backups/
+output/releases/
+output/server/
+output/filming/

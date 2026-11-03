@@ -93,5 +93,13 @@ def update_description_ru(car_id, text):
     return _backend().update_description_ru(car_id, text)
 
 
+def description_rows():
+    return _backend().description_rows()
+
+
+def save_description_translation(car_id, original, translated):
+    return _backend().save_description_translation(car_id, original, translated)
+
+
 def backend_name():
     return getattr(config, "DB_BACKEND", "sqlite")

@@ -21,6 +21,7 @@ for _p in (_HERE, _ROOT):
 import config  # noqa: E402  — DB_BACKEND / POSTGRES_URL / DB_PATH (+ _load_env при импорте)
 import eligibility  # noqa: E402  — SQL-предикат проходимости (тот же порог, что на карточке)
 import postgres_connection  # noqa: E402  — единая настройка pg8000/SSL
+import search  # noqa: E402
 
 
 def _is_pg():
@@ -47,7 +48,7 @@ def _rows_as_dicts(cur):
 
 # поля, которые отдаём в списке каталога (лёгкие — без raw_json/описаний)
 LIST_FIELDS = (
-    "id, make, manufacturer_en, model, model_group, year, price, mileage, "
+    "id, make, manufacturer_en, model, model_group, model_group_en, year, price, mileage, "
     "fuel, transmission, color, car_type, address, photo_urls, modify_dt"
 )
 
@@ -72,15 +73,22 @@ def _build_where(f):
         clauses.append(cond)
         params.extend(vals)
 
-    # текстовый поиск по марке/модели (KR + English) — ILIKE на pg, LIKE+lower на sqlite
+    # Each search word may match a Russian alias or an English/Korean name.
     if f.get("q"):
-        like = f"%{f['q'].strip()}%"
-        if _is_pg():
-            add(f"(make ILIKE {PH} OR manufacturer_en ILIKE {PH} OR model ILIKE {PH} "
-                f"OR model_group ILIKE {PH} OR model_group_en ILIKE {PH})", like, like, like, like, like)
-        else:
-            add(f"(make LIKE {PH} OR manufacturer_en LIKE {PH} OR model LIKE {PH} "
-                f"OR model_group LIKE {PH} OR model_group_en LIKE {PH})", like, like, like, like, like)
+        terms = search.search_terms(f['q'])
+        if not terms:
+            add('1 = 0')
+        for variants in terms:
+            op = 'ILIKE' if _is_pg() else 'LIKE'
+            columns = ('make', 'manufacturer_en', 'model', 'model_group', 'model_group_en')
+            patterns = []
+            word_params = []
+            for value in variants:
+                like = '%' + value.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
+                for column in columns:
+                    patterns.append(f"{column} {op} {PH} ESCAPE '!'")
+                    word_params.append(like)
+            add('(' + ' OR '.join(patterns) + ')', *word_params)
     if f.get("make"):
         add(f"make = {PH}", f["make"])
     if f.get("model"):
@@ -115,10 +123,47 @@ def _build_where(f):
     return where, params
 
 
-def query_cars(filters, sort=DEFAULT_SORT, page=1, page_size=24):
+def validate_filters(filters):
+    """Normalize the same filter contract for searches and saved collections."""
+    out = {}
+    for key in ("q", "make", "model", "fuel", "transmission", "car_type", "region"):
+        value = filters.get(key)
+        if value in (None, ""):
+            continue
+        if not isinstance(value, str) or len(value) > 200:
+            raise ValueError("Некорректное значение фильтра")
+        if value.strip():
+            out[key] = value.strip()
+    for key in ("year_min", "year_max", "price_min", "price_max", "mileage_max"):
+        value = filters.get(key)
+        if value in (None, ""):
+            continue
+        if isinstance(value, bool) or not str(value).isdigit():
+            raise ValueError("Год, цена и пробег должны быть целыми неотрицательными числами")
+        out[key] = int(value)
+        if out[key] > 9_000_000_000_000:
+            raise ValueError("Число в фильтре слишком велико")
+    for key, label in (("year", "года"), ("price", "цены")):
+        lo, hi = out.get(key + "_min"), out.get(key + "_max")
+        if lo is not None and hi is not None and lo > hi:
+            raise ValueError(f"Исправьте диапазон {label}: нижняя граница больше верхней")
+    eligible = filters.get("eligible_only", False)
+    if eligible not in (True, False, "", None):
+        raise ValueError("Некорректное значение фильтра ввоза")
+    if eligible:
+        out["eligible_only"] = True
+    return out
+
+
+def query_cars(filters, sort=DEFAULT_SORT, page=1, page_size=24, unseen_collection=None):
     """Список машин под фильтры/сортировку/пагинацию. Возвращает (total, rows[dict])."""
     where, params = _build_where(filters or {})
-    order = SORT_SQL.get(sort, SORT_SQL[DEFAULT_SORT])
+    if unseen_collection is not None:
+        where += (" AND " if where else "WHERE ") + (
+            "NOT EXISTS (SELECT 1 FROM collection_seen s "
+            f"WHERE s.collection_id = {PH} AND s.car_id = cars.id)")
+        params.append(unseen_collection)
+    order = SORT_SQL.get(sort, SORT_SQL[DEFAULT_SORT]) + ", id DESC"
     page = max(1, int(page))
     page_size = max(1, min(100, int(page_size)))
     offset = (page - 1) * page_size
@@ -177,6 +222,16 @@ def distinct_values(column):
         con.close()
 
 
+def make_options():
+    con = _connect()
+    try:
+        cur = con.cursor()
+        cur.execute("SELECT make, MAX(manufacturer_en) FROM cars WHERE make IS NOT NULL AND make <> '' GROUP BY make ORDER BY make")
+        return cur.fetchall()
+    finally:
+        con.close()
+
+
 def price_year_bounds():
     """Мин/макс цены и года по всему инвентарю — для дефолтных границ слайдеров фильтра."""
     con = _connect()
@@ -196,5 +251,21 @@ def health_status():
         cur = con.cursor()
         cur.execute("SELECT COUNT(*) FROM cars")
         return {"inventory_count": cur.fetchone()[0]}
+    finally:
+        con.close()
+
+
+def refresh_status():
+    """A failed attempt must never advance the last successful refresh."""
+    con = _connect()
+    try:
+        cur = con.cursor()
+        cur.execute("SELECT ts_end FROM runs WHERE status = 'ok' ORDER BY id DESC LIMIT 1")
+        row = cur.fetchone()
+        successful = row[0] if row else None
+        cur.execute("SELECT ts_start, status, records_collected FROM runs ORDER BY id DESC LIMIT 1")
+        row = cur.fetchone()
+        return {"last_success": successful, "last_attempt": row[0] if row else None,
+                "status": row[1] if row else "never", "records": row[2] if row else 0}
     finally:
         con.close()

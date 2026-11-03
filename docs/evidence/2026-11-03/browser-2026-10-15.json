@@ -1,0 +1,190 @@
+{
+  "kind": "historical-browser-observations",
+  "date": "2026-10-15",
+  "provenance": {
+    "source_file": "ui-checks-2026-10-15.json",
+    "source_sha256": "17d077e8b7767ec28f2b4f344e470000951b273001364b216c7f5a56737d2c42"
+  },
+  "environment": "isolated local browser fixtures and read-only real-catalog copy; not audience acceptance",
+  "observation_count": 44,
+  "pass_count": 44,
+  "observations": [
+    {
+      "name": "7 login",
+      "status": "PASS"
+    },
+    {
+      "name": "8 favorite persisted in list",
+      "status": "PASS"
+    },
+    {
+      "name": "8 remove last favorite",
+      "status": "PASS"
+    },
+    {
+      "name": "9 note survives reopening",
+      "status": "PASS"
+    },
+    {
+      "name": "9 edit and delete note",
+      "status": "PASS"
+    },
+    {
+      "name": "6 gallery next",
+      "status": "PASS"
+    },
+    {
+      "name": "6 gallery previous",
+      "status": "PASS"
+    },
+    {
+      "name": "6 gallery returns to car",
+      "status": "PASS"
+    },
+    {
+      "name": "13 native save and print cancellation",
+      "status": "PASS"
+    },
+    {
+      "name": "10 cancel leaves collections empty",
+      "status": "PASS"
+    },
+    {
+      "name": "10 save failure retains entered name",
+      "status": "PASS"
+    },
+    {
+      "name": "10 saved filters restore form and results",
+      "status": "PASS"
+    },
+    {
+      "name": "11 106 arrivals, lower ID included, old update excluded",
+      "status": "PASS"
+    },
+    {
+      "name": "11 mark seen failure preserves count",
+      "status": "PASS"
+    },
+    {
+      "name": "11 mark seen success clears badge",
+      "status": "PASS"
+    },
+    {
+      "name": "11 newness failure is visible",
+      "status": "PASS"
+    },
+    {
+      "name": "11 newness retry recovers",
+      "status": "PASS"
+    },
+    {
+      "name": "10 collection deleted",
+      "status": "PASS"
+    },
+    {
+      "name": "12 single car cannot compare",
+      "status": "PASS"
+    },
+    {
+      "name": "12 two-car table highlights differing values",
+      "status": "PASS"
+    },
+    {
+      "name": "12 fifth car does not exceed limit",
+      "status": "PASS"
+    },
+    {
+      "name": "12 one failure retains three cars and identifies failed ID",
+      "status": "PASS"
+    },
+    {
+      "name": "12 retry restores all four cars",
+      "status": "PASS"
+    },
+    {
+      "name": "12 remove below two closes table",
+      "status": "PASS"
+    },
+    {
+      "name": "12 clear resets comparison",
+      "status": "PASS"
+    },
+    {
+      "name": "5 Цена ↑",
+      "status": "PASS"
+    },
+    {
+      "name": "5 Цена ↓",
+      "status": "PASS"
+    },
+    {
+      "name": "5 Год ↓",
+      "status": "PASS"
+    },
+    {
+      "name": "5 Год ↑",
+      "status": "PASS"
+    },
+    {
+      "name": "5 Пробег ↑",
+      "status": "PASS"
+    },
+    {
+      "name": "5 Пробег ↓",
+      "status": "PASS"
+    },
+    {
+      "name": "5 Сначала свежие",
+      "status": "PASS"
+    },
+    {
+      "name": "3 next page failure displays retry",
+      "status": "PASS"
+    },
+    {
+      "name": "3 retry returns requested second page",
+      "status": "PASS"
+    },
+    {
+      "name": "3 empty database has usable empty state",
+      "status": "PASS"
+    },
+    {
+      "name": "6 missing card displays error",
+      "status": "PASS"
+    },
+    {
+      "name": "6 card without photos remains usable",
+      "status": "PASS"
+    },
+    {
+      "name": "7 logout hides private note",
+      "status": "PASS"
+    },
+    {
+      "name": "7 relogin restores note and favorite",
+      "status": "PASS"
+    },
+    {
+      "name": "4 real catalogue combined filters",
+      "status": "PASS"
+    },
+    {
+      "name": "6 real card photo loaded",
+      "status": "PASS"
+    },
+    {
+      "name": "6 source link opens correct live advert",
+      "status": "PASS"
+    },
+    {
+      "name": "6 human readable registration month",
+      "status": "PASS"
+    },
+    {
+      "name": "12 human readable registration month",
+      "status": "PASS"
+    }
+  ],
+  "limitation": "PDF and pagination checks describe the October 15 version; PDF was removed and pagination replaced later."
+}

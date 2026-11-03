@@ -5,6 +5,7 @@
 """
 import json
 import sqlite3
+from pathlib import Path
 
 import config
 import storage
@@ -61,6 +62,7 @@ def upsert_cars(rows):
     collist = ", ".join(cols)
     placeholders = ", ".join(f":{c}" for c in cols)
     updates = ", ".join(f"{c}=excluded.{c}" for c in cols if c not in ("id", "first_seen"))
+    updates += ", description_ru=CASE WHEN cars.description IS NOT excluded.description THEN NULL ELSE cars.description_ru END"
     sql = (f"INSERT INTO cars ({collist}) VALUES ({placeholders}) "
            f"ON CONFLICT(id) DO UPDATE SET {updates}")
     conn = _conn()
@@ -106,6 +108,27 @@ def update_description_ru(car_id, text):
     try:
         conn.execute("UPDATE cars SET description_ru=? WHERE id=?", (text, car_id))
         conn.commit()
+    finally:
+        conn.close()
+
+
+def description_rows():
+    conn = sqlite3.connect(Path(config.DB_PATH).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        rows = conn.execute("SELECT id,description,description_ru FROM cars ORDER BY id").fetchall()
+        return [dict(zip(("id", "description", "description_ru"), row)) for row in rows]
+    finally:
+        conn.close()
+
+
+def save_description_translation(car_id, original, translated):
+    conn = _conn()
+    try:
+        cur = conn.execute("UPDATE cars SET description_ru=? WHERE id=? AND description=? "
+                           "AND coalesce(trim(description_ru),'')=''", (translated, car_id, original))
+        conn.commit()
+        return cur.rowcount == 1
     finally:
         conn.close()
 

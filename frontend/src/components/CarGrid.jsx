@@ -1,11 +1,14 @@
 import { krw, rub, fmt } from '../format.js'
+import { useEffect, useState } from 'react'
 
 function Card({ c, onOpen, onToggleCompare, comparing, onToggleFav }) {
+  const [photoFailed, setPhotoFailed] = useState(false)
+  useEffect(() => setPhotoFailed(false), [c.photo])
   return (
     <div className="card" onClick={() => onOpen(c.id)}>
       <div className="phwrap">
-        {c.photo
-          ? <div className="ph" style={{ backgroundImage: `url('${c.photo}')` }} />
+        {c.photo && !photoFailed
+          ? <img className="ph car-photo" src={c.photo} alt={`${c.make} ${c.model}`} loading="lazy" onError={() => setPhotoFailed(true)} />
           : <div className="ph">нет фото</div>}
         <button
           className={'heart' + (c.is_favorite ? ' on' : '')}

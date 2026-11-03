@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Веб-каталог корейских авто (React) — фронтенд продукта поверх FastAPI-бэкенда.",
   "scripts": {
+    "test": "node --test tests/*.test.js",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --port 5174"

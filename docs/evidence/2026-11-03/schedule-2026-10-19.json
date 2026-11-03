@@ -1,0 +1,29 @@
+{
+  "kind": "historical-first-automatic-daily-cycle",
+  "provenance": {
+    "source_file": "server-status.json",
+    "source_sha256": "4907abd98266613be8c1db5a910beb95f3955d23fd34df37b2931f866cf46f70"
+  },
+  "observed_at": "2026-10-19T10:37:28.212639+00:00",
+  "service": {
+    "Result": "success",
+    "ExecMainStartTimestamp": "Mon 2026-10-19 06:00:01 UTC",
+    "ExecMainExitTimestamp": "Mon 2026-10-19 06:24:51 UTC",
+    "ExecMainStatus": "0"
+  },
+  "cycle": {
+    "complete": true,
+    "saved": 100,
+    "unavailable": 1,
+    "errors": 0
+  },
+  "timer": {
+    "TimersCalendar": "{ OnCalendar=*-*-* 06:00:00 UTC ; next_elapse=Tue 2026-10-20 06:00:00 UTC }",
+    "NextElapseUSecRealtime": "Tue 2026-10-20 06:00:00 UTC",
+    "LastTriggerUSec": "Mon 2026-10-19 06:00:01 UTC",
+    "ActiveState": "active",
+    "UnitFileState": "enabled"
+  },
+  "inventory_rows": 101,
+  "limitation": "Historical rows are retained: 101 stored rows do not mean 101 cars were refreshed; this cycle saved 100."
+}

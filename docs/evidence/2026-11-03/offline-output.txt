@@ -1,0 +1,23 @@
+Current offline verification: 2026-11-03
+Selected exact command output; unrelated temporary paths omitted.
+
+Command: .venv/bin/python3 test_backfill.py
+>>> ВСЕ 73 ПРОВЕРОК ПРОЙДЕНЫ
+
+Command: .venv/bin/python3 -m unittest discover -s tests -p "test_*.py"
+External HTTP proxy: closed localhost; temporary local API/SQLite fixtures.
+Ran 108 tests in 18.249s
+OK
+
+Command: npm test (frontend)
+ok 1 - blocked popup returns failure for visible UI feedback
+ok 2 - print page contains Cyrillic, prices, only first photo and escaped user content
+ok 3 - a car without photos still has a printable page
+# tests 3
+# pass 3
+# fail 0
+
+Command: npm run build (frontend)
+vite v5.4.21 building for production...
+✓ 48 modules transformed.
+✓ built in 390ms

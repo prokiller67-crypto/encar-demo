@@ -1,0 +1,82 @@
+{
+  "kind": "historical-authentication-evidence",
+  "real_google_flow": {
+    "provenance": {
+      "source_file": "live-flow-verification.json",
+      "source_sha256": "64eec0b16041403982acc78c4b8613f7b09baaf9bf1a4fa9befb0bbe36dc4e76"
+    },
+    "events": [
+      "\"POST /api/auth/google/complete HTTP/1.1\" 409 Conflict",
+      "\"POST /api/auth/login HTTP/1.1\" 200 OK",
+      "\"POST /api/auth/google/complete HTTP/1.1\" 200 OK",
+      "\"POST /api/auth/google/complete HTTP/1.1\" 200 OK"
+    ],
+    "owner_account_linked": true,
+    "preserved_preexisting_tables": {
+      "users": true,
+      "favorites": true,
+      "notes": true,
+      "collections": true,
+      "collection_seen": true,
+      "cars": true,
+      "runs": true,
+      "passkey_credentials": true,
+      "passkey_nonce_used": true
+    },
+    "interpretation": "Real Chrome flow: existing-email conflict, password login, explicit Google linking, then Google-only login; no account identifier published."
+  },
+  "later_password_google_release": {
+    "provenance": {
+      "source_file": "public-checks.json",
+      "source_sha256": "27da09cadc9fff87356848f7c521466f032dae414815b693b00949ccb73d2860"
+    },
+    "checks": [
+      {
+        "path": "/api/auth/google/config",
+        "status": 200,
+        "enabled": true
+      },
+      {
+        "path": "/api/auth/passkeys/config",
+        "status": 200,
+        "enabled": false
+      },
+      {
+        "path": "/api/auth/passkeys/login/options",
+        "status": 503,
+        "enabled": null
+      }
+    ],
+    "limitation": "Google and password retained; passkeys disabled. No real Google or physical-phone flow rerun on November 3."
+  },
+  "separate_synthetic_browser_regressions": {
+    "provenance": {
+      "source_file": "browser-results.json",
+      "source_sha256": "da212a248d5431efedad0ae8a770edd88afff39ef0f7133796962895b49cfcf5"
+    },
+    "provider": "SYNTHETIC SDK and RSA fixture; real Google acceptance pending",
+    "results": [
+      {
+        "scenario": "New Google account, backup password, revoked old session and favorites preserved",
+        "status": "PASS"
+      },
+      {
+        "scenario": "Email collision rejected, explicit linking, returning Google login uses original account",
+        "status": "PASS"
+      },
+      {
+        "scenario": "Disconnect Google with password fallback retained",
+        "status": "PASS"
+      },
+      {
+        "scenario": "Cancelled provider prompt keeps password form usable and user signed out",
+        "status": "PASS"
+      },
+      {
+        "scenario": "Unavailable Google SDK leaves password fallback working",
+        "status": "PASS"
+      }
+    ],
+    "error_count": 0
+  }
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=Refresh the bounded Encar teaching sample
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/encar
+ExecStart=/usr/bin/python3 /opt/encar/deploy/server/manage.py refresh-daily
+ExecStopPost=-/bin/sh -c 'if /usr/bin/docker container inspect encar-refresh-job >/dev/null 2>&1; then /usr/bin/docker stop --timeout 120 encar-refresh-job; fi'
+ExecStopPost=-/bin/sh -c 'if /usr/bin/docker container inspect encar-translation-job >/dev/null 2>&1; then /usr/bin/docker stop --timeout 30 encar-translation-job; fi'
+TimeoutStartSec=45min
+TimeoutStopSec=150s
+Nice=15
+NoNewPrivileges=true
+UMask=0077

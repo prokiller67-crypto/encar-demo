@@ -80,7 +80,11 @@ class HttpFail(Exception):
     """Сетевой/HTTP-провал после всех ретраев."""
 
 
-def fetch(get_fn, url, state, headers=None):
+class SourceBlocked(HttpFail):
+    """The CDN can disguise a blocked client as a 404 HTML response."""
+
+
+def fetch(get_fn, url, state, headers=None, retry_network=False):
     """GET с джиттером перед запросом и экспоненциальным backoff на 429/403/503."""
     attempt = 0
     while True:
@@ -89,11 +93,16 @@ def fetch(get_fn, url, state, headers=None):
             code, text = get_fn(url, headers)
         except Exception as e:  # noqa: BLE001
             code, text = -1, str(e)
+        if ("has_been_cr_blocked" in text or "/client-verification/blocked" in text
+                or (code in (404, 410) and text.lstrip().lower().startswith(("<!doctype", "<html")))):
+            state["last_code"] = 403
+            raise SourceBlocked("Encar blocked this network route; no cars were marked deleted")
         state["last_code"] = code
 
         if code == 200:
             return text
-        if code in config.RETRY_CODES and attempt < config.MAX_RETRIES:
+        retryable = code in config.RETRY_CODES or (retry_network and code in {-1, 408, 500, 502, 504})
+        if retryable and attempt < config.MAX_RETRIES:
             wait = config.BACKOFF_SCHEDULE[attempt]
             attempt += 1
             print(f"  ↳ HTTP {code} on {url[:70]}… backoff {wait}s (retry {attempt}/{config.MAX_RETRIES})")
@@ -217,6 +226,8 @@ def fetch_accident(get_fn, vehicle_id, vehicle_no, state):
     try:
         text = fetch(get_fn, url, state, headers=config.RECORD_HEADERS)
         rec = json.loads(text)
+    except SourceBlocked:
+        raise
     except (HttpFail, json.JSONDecodeError):
         return None
     return parse_accident(rec)
@@ -265,6 +276,8 @@ def fetch_inspection(get_fn, vehicle_id, state):
     try:
         text = fetch(get_fn, url, state, headers=config.RECORD_HEADERS)
         insp = json.loads(text)
+    except SourceBlocked:
+        raise
     except (HttpFail, json.JSONDecodeError):
         return None
     return parse_inspection(insp)
@@ -306,7 +319,7 @@ def main():
     storage.init()
     client_name, get_fn = _make_client()
     print(f"[scraper] backend={storage.backend_name()} client={client_name} "
-          f"proxy={config.PROXY_URL or 'OFF (свой IP)'}")
+          f"proxy={'ON (hidden)' if config.PROXY_URL else 'OFF'}")
 
     ts_start = now_iso()
     state = {"last_code": None}

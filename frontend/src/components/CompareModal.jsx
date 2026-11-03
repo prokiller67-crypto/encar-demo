@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { fetchCar } from '../api.js'
-import { krw, rub, fmt } from '../format.js'
+import { krw, rub, fmt, yearMonth } from '../format.js'
 
 // Строки сравнения: подпись → как достать значение из карточки.
 const ROWS = [
-  ['Год', (c) => c.year_month || c.year],
+  ['Год', (c) => yearMonth(c.year_month, c.year)],
   ['Цена, ₽', (c) => rub(c.price_rub)],
   ['Цена, ₩', (c) => krw(c.price_krw)],
   ['Пробег', (c) => (c.mileage != null ? fmt(c.mileage) + ' км' : '—')],
@@ -22,15 +22,21 @@ const ROWS = [
 export default function CompareModal({ ids, onClose, onRemove }) {
   const [cars, setCars] = useState([])
   const [loading, setLoading] = useState(true)
+  const [errors, setErrors] = useState([])
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     let alive = true
     setLoading(true)
-    Promise.all(ids.map((id) => fetchCar(id).catch(() => null)))
-      .then((list) => alive && setCars(list.filter(Boolean)))
+    Promise.allSettled(ids.map((id) => fetchCar(id)))
+      .then((list) => {
+        if (!alive) return
+        setCars(list.filter((x) => x.status === 'fulfilled').map((x) => x.value))
+        setErrors(list.flatMap((x, i) => x.status === 'rejected' ? [{ id: ids[i], message: x.reason.message }] : []))
+      })
       .finally(() => alive && setLoading(false))
     return () => { alive = false }
-  }, [ids])
+  }, [ids, retry])
 
   useEffect(() => {
     const h = (e) => e.key === 'Escape' && onClose()
@@ -40,14 +46,19 @@ export default function CompareModal({ ids, onClose, onRemove }) {
 
   return (
     <div className="ov" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal cmpmodal">
+      <div className="modal cmpmodal" role="dialog" aria-label="Сравнение автомобилей">
         <div className="top">
           <h2>Сравнение · {cars.length} авто</h2>
-          <button className="x" onClick={onClose}>×</button>
+          <button className="x" aria-label="Закрыть сравнение" onClick={onClose}>×</button>
         </div>
 
         {loading ? <div className="state">Загрузка…</div> : (
           <div className="cmpwrap">
+            {errors.map((e) => <p className="autherr" role="alert" key={e.id}>
+              Автомобиль №{e.id} недоступен для сравнения: {e.message}{' '}
+              <button className="rm" onClick={() => onRemove(e.id)}>убрать</button>
+            </p>)}
+            {!!errors.length && <button className="btn ghost" onClick={() => setRetry((r) => r + 1)}>Повторить загрузку сравнения</button>}
             <table className="cmptbl">
               <thead>
                 <tr>

@@ -1,0 +1,26 @@
+{
+  "kind": "historical-live-refetch-aggregates",
+  "provenance": {
+    "source_file": "final-live-verification-2026-10-18.json",
+    "source_sha256": "6b4cc3a3de642c58028fa53506cb8fc248cfc654d6aab0bd26aeb68aa80cfcf9"
+  },
+  "checked_at": "2026-10-17T23:19:54.367770+00:00",
+  "result": "PASS",
+  "service_result": "success",
+  "service_exit_status": "0",
+  "cycle_complete": true,
+  "refetched": 98,
+  "unavailable": 0,
+  "errors": 0,
+  "independently_recomputed_from_original_rows": {
+    "same_id_set": true,
+    "sample_size": 98,
+    "first_seen_preserved": true,
+    "last_seen_newer_for_every_id": true,
+    "duplicate_ids": 0,
+    "price_changes": 0,
+    "content_changes": 23
+  },
+  "inventory_rows_at_check": 99,
+  "limitation": "Bounded 98-car fixed sample after unavailable cars were excluded; not a full-market or unchanged-price guarantee."
+}

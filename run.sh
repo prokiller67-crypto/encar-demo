@@ -1,9 +1,7 @@
 #!/bin/bash
-# Обёртка для launchd: СКРЕЙП (как есть) → перегенерация таблицы → авто-деплой на Vercel.
-#
-# КРИТИЧНО для теста выживания: шаг 1 (scraper.py) запускается ровно как раньше и сам
-# пишет cars/runs/гейт — его поведение НЕ меняется. Шаги 2–3 — НЕ-ФАТАЛЬНЫЕ пост-шаги:
-# любая их ошибка НЕ влияет на скрейп/runs и НЕ меняет код выхода (он = код скрейпера).
+# Scheduled bounded refresh, followed by optional legacy preview post-processing.
+# User-authorized replacement of the frozen direct survival test (2026-10-15).
+# A failed refresh preserves the catalog and skips all external post-processing.
 set -u
 
 DIR="/Users/nikitanizhevyasov/Projects/encar-demo"
@@ -13,14 +11,17 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 cd "$DIR" || exit 1
 
-# 1) СКРЕЙП — без изменений. Пишет cars/runs, решает гейт. Код выхода = его.
-"$PY" "$DIR/scraper.py"
+# 1) Resume an interrupted sample or start a fresh update cycle. Proxy only.
+"$PY" "$DIR/refresh.py"
 SCRAPE_RC=$?
-echo "[wrapper] scraper.py exit=$SCRAPE_RC"
+echo "[wrapper] refresh.py exit=$SCRAPE_RC"
+if [ "$SCRAPE_RC" -ne 0 ]; then
+  exit "$SCRAPE_RC"
+fi
 
 # 2) ПЕРЕВОД ОПИСАНИЙ (кэш description_ru, ko→ru) — НЕ-ФАТАЛЬНО. Пишет ТОЛЬКО свою колонку
 #    точечным UPDATE; скрейп/runs её не касаются. Нет ключа/ошибка → пропуск, не валит прогон.
-if "$PY" "$DIR/translate.py"; then
+if "$PY" "$DIR/translate.py" --apply; then
   echo "[wrapper] translate.py ok"
 else
   echo "[wrapper] translate.py FAILED (non-fatal) — продолжаю"

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Encar refresh at 09:00 Moscow time
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+AccuracySec=1min
+Persistent=false
+Unit=encar-refresh.service
+
+[Install]
+WantedBy=timers.target

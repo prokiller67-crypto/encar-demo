@@ -1,0 +1,16 @@
+[Unit]
+Description=Run both bounded Encar acceptance cycles independently of SSH
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/encar
+ExecStart=/bin/bash /opt/encar/deploy/server/acceptance.sh
+ExecStopPost=-/bin/sh -c 'if /usr/bin/docker container inspect encar-refresh-job >/dev/null 2>&1; then /usr/bin/docker stop --timeout 120 encar-refresh-job; fi'
+TimeoutStartSec=2h
+TimeoutStopSec=150s
+Nice=15
+NoNewPrivileges=true
+UMask=0077

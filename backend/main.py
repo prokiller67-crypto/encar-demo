@@ -11,6 +11,7 @@
 """
 import json
 import os
+import re
 import sys
 from contextlib import asynccontextmanager
 
@@ -32,6 +33,8 @@ import fx          # noqa: E402  — курс ₩→₽
 import i18n_ru     # noqa: E402  — перевод энумов/марок/моделей на русский (корневой модуль)
 import storage     # noqa: E402  -- initializes the inventory schema before API startup
 import userdb      # noqa: E402  — аккаунты/избранное/заметки/подборки
+import passkeys    # noqa: E402
+import google_login  # noqa: E402
 
 
 @asynccontextmanager
@@ -39,6 +42,8 @@ async def lifespan(_app):
     """Fail startup if the database is unavailable; initialize additive schemas once."""
     storage.init()
     userdb.init()
+    passkeys.settings()
+    google_login.settings()
     yield
 
 
@@ -49,13 +54,17 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+app.include_router(passkeys.router)
+app.include_router(google_login.router)
 
 
 # ── аутентификация (зависимости) ─────────────────────────────────────────────
 def get_uid(authorization: str = Header(None)):
     """user_id из Bearer-токена или None (аноним). Не падает — просто нет пользователя."""
     if authorization and authorization.lower().startswith("bearer "):
-        return auth.read_token(authorization[7:])
+        session = auth.read_session(authorization[7:])
+        if session and userdb.session_is_current(*session):
+            return session[0]
     return None
 
 
@@ -68,6 +77,10 @@ def require_uid(uid: int = Depends(get_uid)):
 class Creds(BaseModel):
     email: str = Field(min_length=3, max_length=320)
     password: str = Field(min_length=6, max_length=256)
+
+
+class Registration(Creds):
+    password: str = Field(min_length=8, max_length=256)
 
 
 class NoteIn(BaseModel):
@@ -85,8 +98,13 @@ def _brand_ru(make, manufacturer_en=None):
     return i18n_ru.BRAND_MAP.get(make) or manufacturer_en or make or ""
 
 
-def _model_ru(model):
-    return i18n_ru.MODEL_MAP.get(model, model or "")
+def _model_ru(model, model_group_en=None):
+    translated = i18n_ru.MODEL_MAP.get(model)
+    if translated:
+        return translated
+    if model_group_en and any("\uac00" <= c <= "\ud7a3" for c in (model or "")):
+        return model_group_en
+    return model or model_group_en or ""
 
 
 def _photos(raw):
@@ -108,7 +126,7 @@ def _serialize_list(row, fav_set=None):
         "id": row.get("id"),
         "is_favorite": bool(fav_set and row.get("id") in fav_set),
         "make": _brand_ru(row.get("make"), row.get("manufacturer_en")),
-        "model": _model_ru(row.get("model")),
+        "model": _model_ru(row.get("model"), row.get("model_group_en")),
         "year": row.get("year"),
         "price_krw": row.get("price"),
         "price_rub": fx.krw_to_rub(row.get("price")),
@@ -141,6 +159,7 @@ def _serialize_card(row):
         "photos": _photos(row.get("photo_urls")),
         "description": row.get("description_ru") or row.get("description"),
         "description_original": row.get("description"),
+        "description_translated": bool(row.get("description_ru")),
         "address": row.get("address"),
     })
     return base
@@ -150,7 +169,8 @@ def _serialize_card(row):
 @app.get("/api/health")
 def health():
     try:
-        return {"ok": True, "backend": db.config.DB_BACKEND, **db.health_status()}
+        return {"ok": True, "backend": db.config.DB_BACKEND,
+                "revision": os.environ.get("APP_REVISION", "local"), **db.health_status()}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="База данных недоступна") from exc
 
@@ -165,7 +185,7 @@ def live():
 def meta():
     """Опции фильтров (марки/топливо/КПП/тип), границы цены/года, курс — для панели фильтров фронта."""
     return {
-        "makes": [{"value": v, "label": _brand_ru(v)} for v in db.distinct_values("make")],
+        "makes": [{"value": v, "label": _brand_ru(v, en)} for v, en in db.make_options()],
         "fuels": [{"value": v, "label": i18n_ru.fuel_ru(v)} for v in db.distinct_values("fuel")],
         "transmissions": [{"value": v, "label": i18n_ru.trans_ru(v)}
                           for v in db.distinct_values("transmission")],
@@ -175,6 +195,7 @@ def meta():
         "bounds": db.price_year_bounds(),
         "fx": fx.get_rate(),
         "sorts": list(db.SORT_SQL.keys()),
+        "refresh": db.refresh_status(),
     }
 
 
@@ -185,7 +206,7 @@ def list_cars(
     year_min: int = None, year_max: int = None,
     price_min: int = None, price_max: int = None, mileage_max: int = None,
     eligible_only: bool = False,
-    sort: str = db.DEFAULT_SORT, page: int = 1, page_size: int = Query(24, le=100),
+    sort: str = db.DEFAULT_SORT, page: int = Query(1, ge=1), page_size: int = Query(24, ge=1, le=100),
     uid: int = Depends(get_uid),
 ):
     """Ведущая функция: поиск + многопараметрическая фильтрация по всему инвентарю."""
@@ -194,7 +215,8 @@ def list_cars(
         car_type=car_type, region=region, year_min=year_min, year_max=year_max,
         price_min=price_min, price_max=price_max, mileage_max=mileage_max,
         eligible_only=eligible_only).items()
-        if v not in (None, "", False)}
+        if v is not None and v != ""}
+    filters = checked_filters(filters)
     # проходимость теперь фильтруется в SQL (eligibility.eligible_sql) → total/пагинация корректны
     # по всему инвентарю, не только по странице.
     total, rows = db.query_cars(filters, sort=sort, page=page, page_size=page_size)
@@ -216,8 +238,27 @@ def car_card(car_id: int, uid: int = Depends(get_uid)):
 
 
 # ─────────────────────────── accounts ────────────────────────────────────────
-def _auth_response(uid, email):
-    return {"token": auth.make_token(uid), "user": {"id": uid, "email": email}}
+def _auth_response(uid, email, auth_version=0):
+    return {"token": auth.make_token(uid, auth_version), "user": userdb.get_user(uid)}
+
+
+@app.post("/api/auth/register", status_code=201)
+def register(c: Registration):
+    email = c.email.strip().lower()
+    # Match ordinary mailbox addresses accepted by the browser's email input.
+    local, _, domain = email.rpartition("@")
+    if (len(email) > 254 or not 1 <= len(local) <= 64 or
+            not re.fullmatch(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+", local) or
+            local.startswith(".") or local.endswith(".") or ".." in local or
+            "." not in domain or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                                     for label in domain.split("."))):
+        raise HTTPException(status_code=422, detail="Введите корректный email")
+    if not c.password.strip():
+        raise HTTPException(status_code=422, detail="Пароль не должен состоять только из пробелов")
+    uid = userdb.create_user(email, auth.hash_password(c.password))
+    if uid is None:
+        raise HTTPException(status_code=409, detail="Аккаунт с этим email уже существует. Войдите в него.")
+    return _auth_response(uid, email)
 
 
 @app.post("/api/auth/login")
@@ -225,7 +266,7 @@ def login(c: Creds):
     u = userdb.get_user_by_email(c.email or "")
     if not u or not auth.verify_password(c.password or "", u["password_hash"]):
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
-    return _auth_response(u["id"], u["email"])
+    return _auth_response(u["id"], u["email"], u["auth_version"])
 
 
 @app.get("/api/auth/me")
@@ -273,6 +314,13 @@ def set_note(car_id: int, body: NoteIn, uid: int = Depends(require_uid)):
 
 
 # ────────── подборки = сохранённые фильтры (заявка, п.5) + уведомления (п.8) ──────────
+def checked_filters(filters):
+    try:
+        return db.validate_filters(filters)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/collections")
 def collections(uid: int = Depends(require_uid)):
     return {"items": userdb.list_collections(uid)}
@@ -282,9 +330,8 @@ def collections(uid: int = Depends(require_uid)):
 def create_collection(c: CollectionIn, uid: int = Depends(require_uid)):
     if not (c.name or "").strip():
         raise HTTPException(status_code=400, detail="Нужно название подборки")
-    # фиксируем текущий максимум id инвентаря под фильтр — новизна считается от него
-    seen = db.max_id(c.filters)
-    cid = userdb.add_collection(uid, c.name.strip(), c.filters, c.notify, seen)
+    filters = checked_filters(c.filters)
+    cid = userdb.add_collection(uid, c.name.strip(), filters, c.notify)
     return {"id": cid, "ok": True}
 
 
@@ -296,13 +343,12 @@ def delete_collection(cid: int, uid: int = Depends(require_uid)):
 
 @app.get("/api/collections/{cid}/new")
 def collection_new(cid: int, uid: int = Depends(require_uid)):
-    """Уведомления: новые объявления под сохранённый фильтр (id > seen_max_id)."""
+    """Count every matching arrival since the user's last inventory snapshot."""
     col = userdb.get_collection(uid, cid)
     if not col:
         raise HTTPException(status_code=404, detail="Подборка не найдена")
-    _total, rows = db.query_cars(col["filters"], sort="fresh", page=1, page_size=100)
-    fresh = [r for r in rows if (r.get("id") or 0) > (col["seen_max_id"] or 0)]
-    return {"count": len(fresh), "items": [_serialize_list(r) for r in fresh]}
+    total, rows = db.query_cars(col["filters"], page_size=100, unseen_collection=cid)
+    return {"count": total, "items": [_serialize_list(r) for r in rows]}
 
 
 @app.post("/api/collections/{cid}/seen")
@@ -310,7 +356,7 @@ def collection_seen(cid: int, uid: int = Depends(require_uid)):
     col = userdb.get_collection(uid, cid)
     if not col:
         raise HTTPException(status_code=404, detail="Подборка не найдена")
-    userdb.mark_collection_seen(uid, cid, db.max_id(col["filters"]))
+    userdb.mark_collection_seen(uid, cid)
     return {"ok": True}
 
 

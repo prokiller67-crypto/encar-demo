@@ -1,0 +1,12 @@
+# Development-only override. Never included in the server runtime bundle.
+services:
+  app:
+    build:
+      context: .
+      target: web
+      platforms: [linux/amd64]
+  runner:
+    build:
+      context: .
+      target: runner
+      platforms: [linux/amd64]

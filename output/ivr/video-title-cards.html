@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Заставки сценариев Encar</title>
+<style>html,body{margin:0;background:white;color:black;height:100%;font-family:Arial,sans-serif}main{height:100%;display:flex;align-items:center;justify-content:center;text-align:center}h1{font-size:clamp(32px,4vw,68px);line-height:1.3;font-weight:400;max-width:86vw;margin:0}h1 span{display:block}aside{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:#666;font-size:16px}.hidden{display:none}</style>
+<main><h1><span id="number"></span><span id="title"></span></h1></main>
+<aside id="help">← → выбрать сцену · F полный экран · H скрыть подсказку · держать заставку 5 секунд</aside>
+<script>
+const cards=[{"number": 1, "title": "Загрузка объявлений"}, {"number": 2, "title": "Обновление объявлений"}, {"number": 3, "title": "Просмотр каталога"}, {"number": 4, "title": "Поиск автомобиля по фильтрам"}, {"number": 5, "title": "Сортировка автомобилей"}, {"number": 6, "title": "Просмотр карточки автомобиля"}, {"number": 7, "title": "Вход в учётную запись"}, {"number": 8, "title": "Сохранение автомобиля в избранное"}, {"number": 9, "title": "Заметка об автомобиле"}, {"number": 10, "title": "Сохранение подборки"}, {"number": 11, "title": "Новые объявления в подборке"}, {"number": 12, "title": "Сравнение автомобилей"}, {"number": 13, "title": "Сохранение карточки в PDF"}]; let index=0;
+function show(){document.querySelector('#number').textContent='Сценарий №'+cards[index].number;document.querySelector('#title').textContent=cards[index].title;}
+document.addEventListener('keydown',async e=>{if(['ArrowRight','ArrowLeft',' '].includes(e.key)){e.preventDefault();index=(index+(e.key==='ArrowLeft'?-1:1)+cards.length)%cards.length;show();}if(e.code==='KeyH')document.querySelector('#help').classList.toggle('hidden');if(e.code==='KeyF'){if(!document.fullscreenElement)await document.documentElement.requestFullscreen();else await document.exitFullscreen();}});show();
+</script></html>

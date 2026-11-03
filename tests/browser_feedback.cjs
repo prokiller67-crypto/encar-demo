@@ -1,0 +1,168 @@
+/* Run against tests/preview_server.py, never production: controlled failures. */
+const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const assert = require('node:assert/strict')
+const fs = require('node:fs/promises')
+
+const base = process.env.ENCAR_QA_URL || 'http://127.0.0.1:8126'
+if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new Error('Use the isolated local fixture')
+const output = process.env.ENCAR_QA_OUTPUT || 'output/qa/feedback-2026-10-23'
+
+async function main() {
+  await fs.mkdir(output, { recursive: true })
+  await fs.rm(`${output}/browser-results.json`, { force: true })
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const failures = []
+  const passed = []
+  try {
+    const context = await browser.newContext({ viewport: { width: 1365, height: 900 }, colorScheme: 'dark' })
+    const page = await context.newPage()
+    page.on('pageerror', (error) => failures.push(error.message))
+    await page.goto(base)
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 24)
+    const firstTitle = await page.locator('.card .ttl').first().textContent()
+    await page.locator('.load-more').scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 48)
+    assert.equal(await page.locator('.card .ttl').first().textContent(), firstTitle)
+    await page.locator('.load-more').scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 55)
+    assert.equal(new Set(await page.locator('.card .ttl').allTextContents()).size, 55)
+    assert.match(await page.locator('.load-more').textContent(), /55.*55/)
+    assert.equal(await page.locator('.pager').count(), 0)
+    passed.push('Automatic scroll: 24 -> 48 -> 55; first cards retained, no duplicates, stops at end')
+
+    await page.getByLabel('Марка или модель').fill('Киа')
+    await page.getByRole('button', { name: 'Найти', exact: true }).click()
+    await page.waitForFunction(() => document.querySelector('.cnt')?.textContent.includes('18'))
+    assert((await page.locator('.card .ttl').allTextContents()).every((title) => title.startsWith('Kia ')))
+    assert.equal(await page.getByLabel('Марка', { exact: true }).count(), 0)
+    await page.getByLabel('Марка или модель').fill('Кайен')
+    await page.getByRole('button', { name: 'Найти', exact: true }).click()
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 1 && document.querySelector('.card .ttl')?.textContent.includes('Cayenne'))
+    passed.push('Unified search: Russian Kia and Cayenne; results replace previous list')
+
+    await page.locator('.card').first().click()
+    await page.getByText('Перевод описания ещё не готов.', { exact: false }).waitFor()
+    assert.equal(await page.locator('.desc details').getAttribute('open'), null)
+    await page.locator('.desc summary').click()
+    await page.getByText('테스트 차량 설명', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Закрыть карточку', exact: true }).click()
+
+    await page.getByRole('button', { name: 'Сбросить', exact: true }).click()
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 24)
+    let failSecond = true
+    await page.route('**/api/cars?**', async (route) => {
+      const params = new URL(route.request().url()).searchParams
+      if (params.get('page') === '2' && failSecond) {
+        failSecond = false
+        return route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"Controlled test failure"}' })
+      }
+      return route.continue()
+    })
+    await page.locator('.load-more').scrollIntoViewIfNeeded()
+    await page.getByRole('alert').filter({ hasText: 'Controlled test failure' }).waitFor()
+    assert.equal(await page.locator('.card').count(), 24)
+    await page.getByRole('button', { name: 'Повторить загрузку', exact: true }).click()
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 48)
+    await page.unroute('**/api/cars?**')
+    passed.push('Failed next page preserves current cards; retry loads exactly the missing page')
+
+    let release, signalHeld
+    const held = new Promise((resolve) => { signalHeld = resolve })
+    const gate = new Promise((resolve) => { release = resolve })
+    await page.route('**/api/cars?**', async (route) => {
+      if (new URL(route.request().url()).searchParams.get('q') === 'Kia') {
+        signalHeld()
+        await gate
+        try { await route.continue() } catch { /* The stale request is intentionally aborted. */ }
+      } else await route.continue()
+    })
+    await page.getByLabel('Марка или модель').fill('Kia')
+    await page.getByRole('button', { name: 'Найти', exact: true }).click()
+    await held
+    await page.getByLabel('Марка или модель').fill('BMW')
+    await page.getByRole('button', { name: 'Найти', exact: true }).click()
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 18 && [...document.querySelectorAll('.card .ttl')].every((node) => node.textContent.startsWith('BMW ')))
+    release()
+    await page.unroute('**/api/cars?**', { behavior: 'wait' })
+    assert((await page.locator('.card .ttl').allTextContents()).every((title) => title.startsWith('BMW ')))
+    passed.push('Changing search during an outstanding request cannot restore stale results')
+
+    await page.locator('.card').first().click()
+    await page.getByRole('dialog', { name: 'Карточка автомобиля', exact: true }).waitFor()
+    await page.locator('.desc').filter({ hasText: 'Тестовое описание для проверки интерфейса. Это синтетическое объявление.' }).waitFor()
+    await page.locator('.desc summary').click()
+    await page.getByText('QA description', { exact: true }).waitFor()
+    passed.push('Descriptions: Russian text shown when saved; pending translation labeled with original behind disclosure')
+    assert.equal(await page.getByRole('button', { name: 'PDF', exact: true }).count(), 0)
+    await page.locator('.gal img').first().click()
+    await page.getByRole('button', { name: 'Следующее фото', exact: true }).click()
+    assert.equal(await page.locator('.lb-counter').textContent(), '2 / 2')
+    await page.getByRole('button', { name: 'Закрыть галерею', exact: true }).click()
+    assert.equal(await page.locator('.lb').count(), 0)
+    assert.equal(await page.getByRole('dialog', { name: 'Карточка автомобиля', exact: true }).count(), 1)
+    await page.locator('.gal img').last().click()
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await page.locator('.lb-counter').textContent(), '1 / 2')
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.lb').count(), 0)
+    await page.getByRole('button', { name: 'Закрыть карточку', exact: true }).click()
+    passed.push('Gallery close receives real pointer click, no accidental navigation; arrow wrap and Escape; PDF button absent')
+
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await page.screenshot({ path: `${output}/desktop-dark.png` })
+    await page.getByRole('button', { name: 'Включить светлую тему', exact: true }).click()
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'light')
+    await page.reload()
+    await page.waitForFunction(() => document.querySelectorAll('.card').length === 24)
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
+    await page.screenshot({ path: `${output}/desktop-light.png` })
+    passed.push('Light/dark toggle changes all tokens and preserves selection across reload')
+
+    for (const width of [390, 320]) {
+      const mobile = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, colorScheme: 'light' })
+      const tab = await mobile.newPage()
+      tab.on('pageerror', (error) => failures.push(error.message))
+      await tab.goto(base)
+      await tab.waitForFunction(() => document.querySelectorAll('.card').length === 24)
+      assert(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `Overflow at ${width}px`)
+      await tab.locator('.load-more').scrollIntoViewIfNeeded()
+      await tab.waitForFunction(() => document.querySelectorAll('.card').length === 48)
+      const toggle = tab.locator('.filter-toggle')
+      const rect = await toggle.boundingBox()
+      assert(rect.y >= 0 && rect.y + rect.height < 844)
+      await toggle.click()
+      await tab.getByRole('dialog', { name: 'Фильтры каталога', exact: true }).waitFor()
+      await tab.getByLabel('Год от', { exact: true }).fill('2020')
+      await tab.getByRole('button', { name: 'Применить', exact: true }).click()
+      await tab.waitForFunction(() => !document.querySelector('.filters-panel.open') && document.querySelector('.cnt')?.textContent.includes('30') && document.querySelectorAll('.card').length > 0)
+      assert((await tab.locator('.card .yr').allTextContents()).every((value) => Number(value.slice(0, 4)) >= 2020))
+      await toggle.click()
+      assert.equal(await tab.getByLabel('Год от', { exact: true }).inputValue(), '2020')
+      await tab.getByLabel('Год до', { exact: true }).fill('2010')
+      await tab.getByRole('button', { name: 'Применить', exact: true }).click()
+      await tab.getByRole('alert').filter({ hasText: 'нижняя граница больше верхней' }).waitFor()
+      await tab.getByLabel('Год до', { exact: true }).fill('')
+      await tab.screenshot({ path: `${output}/mobile-${width}-filters.png` })
+      await tab.getByRole('button', { name: 'Закрыть фильтры', exact: true }).click()
+      await toggle.click()
+      await tab.getByRole('button', { name: 'Сбросить', exact: true }).click()
+      await tab.waitForFunction(() => document.querySelector('.cnt')?.textContent.includes('55'))
+      assert.equal(await tab.locator('body').evaluate((body) => body.style.overflow), '')
+      await tab.evaluate(() => window.scrollTo(0, 0))
+      await tab.screenshot({ path: `${output}/mobile-${width}-light.png` })
+      await tab.locator('.card').nth(1).click()
+      await tab.locator('.gal img').first().click()
+      await tab.getByRole('button', { name: 'Закрыть галерею', exact: true }).tap()
+      assert.equal(await tab.locator('.lb').count(), 0)
+      await tab.getByRole('button', { name: 'Закрыть карточку', exact: true }).click()
+      await tab.getByRole('button', { name: 'Включить тёмную тему', exact: true }).click()
+      await tab.screenshot({ path: `${output}/mobile-${width}-dark.png` })
+      passed.push(`${width}px mobile: no overflow, filter button remains visible after scrolling, drawer reopens/applies/validates/resets, gallery closes by touch`)
+      await mobile.close()
+    }
+    assert.deepEqual(failures, [])
+    await fs.writeFile(`${output}/browser-results.json`, JSON.stringify({ status: 'PASS', passed, browserErrors: failures }, null, 2))
+    console.log(JSON.stringify({ status: 'PASS', passed }, null, 2))
+  } finally { await browser.close() }
+}
+main().catch((error) => { console.error(error); process.exitCode = 1 })

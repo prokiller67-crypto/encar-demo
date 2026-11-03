@@ -1,46 +1,110 @@
+x-database: &database
+  DB_BACKEND: postgres
+  POSTGRES_URL: postgresql://${POSTGRES_USER:-encar}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-encar}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "5m"
+    max-file: "3"
+
 services:
   app:
-    build:
-      context: .
-      target: web
+    image: ${APP_IMAGE:-encar-web:local}
+    platform: linux/amd64
     restart: unless-stopped
+    init: true
     environment:
+      <<: *database
       APP_ENV: production
-      APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
-      DB_BACKEND: postgres
-      POSTGRES_URL: postgresql://${POSTGRES_USER:-encar}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-encar}
+      APP_REVISION: ${APP_REVISION:-local}
+      APP_SECRET: ${APP_SECRET:?Set APP_SECRET}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
+      PASSKEY_ORIGIN: ${PASSKEY_ORIGIN:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_ORIGIN: ${GOOGLE_ORIGIN:-}
     depends_on:
       postgres:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${APP_PORT:-8000}:8000"
+      - "127.0.0.1:${APP_PORT:-8018}:8000"
     read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
+    tmpfs: [/tmp:size=32m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: "0.35"
+    cpu_shares: 256
+    mem_limit: 192m
+    memswap_limit: 256m
+    pids_limit: 64
+    logging: *logging
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 10s
+      start_period: 15s
 
   postgres:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    platform: linux/amd64
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-encar}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-encar}
+    command: [postgres, -c, shared_buffers=32MB, -c, work_mem=1MB, -c, max_connections=20]
     volumes:
       - encar_product_pgdata:/var/lib/postgresql/data
+    cpus: "0.20"
+    cpu_shares: 256
+    mem_limit: 192m
+    memswap_limit: 256m
+    shm_size: 64m
+    pids_limit: 64
+    security_opt: [no-new-privileges:true]
+    logging: *logging
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-encar} -d ${POSTGRES_DB:-encar}"]
+      test: [CMD-SHELL, "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 12
 
+  runner:
+    image: ${RUNNER_IMAGE:-encar-runner:local}
+    platform: linux/amd64
+    profiles: [tools]
+    restart: "no"
+    init: true
+    environment:
+      <<: *database
+      CATALOG_REFRESH_LIMIT: ${CATALOG_REFRESH_LIMIT:-100}
+    env_file:
+      - path: ${ENCAR_PROXY_ENV_FILE:-./deploy/server/proxy.env}
+        format: raw
+        required: false
+      - path: ${ENCAR_TRANSLATION_ENV_FILE:-./deploy/server/translation.env}
+        format: raw
+        required: false
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - encar_refresh_state:/state
+    # A profile-wide start prints usage; collection requires an explicit command.
+    command: [--help]
+    read_only: true
+    tmpfs: [/tmp:size=32m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: "0.15"
+    cpu_shares: 128
+    mem_limit: 128m
+    memswap_limit: 192m
+    pids_limit: 64
+    stop_grace_period: 2m
+    logging: *logging
+
 volumes:
   encar_product_pgdata:
+  encar_refresh_state:

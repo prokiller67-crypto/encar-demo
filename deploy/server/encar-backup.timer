@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Encar database backup
+
+[Timer]
+OnCalendar=*-*-* 04:40:00 UTC
+RandomizedDelaySec=5min
+Persistent=false
+Unit=encar-backup.service
+
+[Install]
+WantedBy=timers.target

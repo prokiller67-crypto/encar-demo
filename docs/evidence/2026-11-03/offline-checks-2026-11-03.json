@@ -1,0 +1,64 @@
+{
+  "kind": "current-offline-check-results",
+  "date": "2026-11-03",
+  "checks": {
+    "backfill": {
+      "command": ".venv/bin/python3 test_backfill.py",
+      "exit_code": 0,
+      "result": "73 checks passed"
+    },
+    "python": {
+      "command": "HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 NO_PROXY=localhost,127.0.0.1 .venv/bin/python3 -m unittest discover -s tests -p \"test_*.py\"",
+      "exit_code": 0,
+      "result": "Ran 108 tests in 18.249s; OK"
+    },
+    "frontend_test": {
+      "command": "npm test",
+      "working_directory": "frontend",
+      "exit_code": 0,
+      "result": "3 passed; 0 failed"
+    },
+    "frontend_build": {
+      "command": "npm run build",
+      "working_directory": "frontend",
+      "exit_code": 0,
+      "result": "Vite 5.4.21; 48 modules transformed; built in 390ms"
+    },
+    "python_compile": {
+      "exit_code": 0
+    },
+    "shell_syntax": {
+      "exit_code": 0
+    },
+    "compose_config": {
+      "exit_code": 0,
+      "result": "Configuration validation only; containers not started"
+    },
+    "diff_check": {
+      "exit_code": 0
+    }
+  },
+  "network_scope": "Existing local synthetic/SQLite fixtures; API external HTTP directed to closed localhost. Initial sandbox bind restriction was resolved by approved localhost-only reruns. No live collection/proxy/provider acceptance performed.",
+  "provenance": [
+    {
+      "source_file": "source-backfill-localhost.log",
+      "source_sha256": "ee199a5c4b04f8694f566d9fa2661cfdc1710c7b7e86595b51b3ef54d82eeb46",
+      "log_name": "source-backfill-localhost.log"
+    },
+    {
+      "source_file": "source-python-tests-localhost.log",
+      "source_sha256": "06f173547869fc6552eaa8e762aa314b062e4811bbd20ea919a210e20e51e819",
+      "log_name": "source-python-tests-localhost.log"
+    },
+    {
+      "source_file": "source-frontend-tests.log",
+      "source_sha256": "d55720c8ef69b9b902dcdf9be448f9458f0e9aa81546174881b355d91a9f852c",
+      "log_name": "source-frontend-tests.log"
+    },
+    {
+      "source_file": "source-frontend-build.log",
+      "source_sha256": "0d0cc4de71607af888de1ff3b6e725682f48a3a83b60971db3ebca2167425be0",
+      "log_name": "source-frontend-build.log"
+    }
+  ]
+}

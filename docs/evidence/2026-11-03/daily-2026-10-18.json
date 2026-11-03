@@ -1,0 +1,33 @@
+{
+  "kind": "historical-live-maintained-sample-aggregates",
+  "provenance": {
+    "source_file": "verification.json",
+    "source_sha256": "bb85bb826c1273589ac0372bc9864f5d5635e929011a07ba7308ad304d5fff5d"
+  },
+  "checked_at": "2026-10-18T09:54:55.812302+00:00",
+  "result": "PASS",
+  "cycle_complete": true,
+  "saved": 100,
+  "unavailable": 0,
+  "errors": 0,
+  "inventory_rows": 100,
+  "unique_ids": 100,
+  "prior_98_first_seen_preserved": true,
+  "all_100_last_seen_at_or_after_cycle_start": true,
+  "run": {
+    "ts_start": "2026-10-18T09:25:53+00:00",
+    "ts_end": "2026-10-18T09:50:46+00:00",
+    "status": "ok",
+    "records_collected": 100
+  },
+  "distribution": {
+    "makes": 13,
+    "year_min": 2013,
+    "year_max": 2026,
+    "price_min": 3000000,
+    "price_max": 92000000
+  },
+  "timer_active": "active",
+  "timer_enabled": "enabled",
+  "limitation": "This was the accepted manual start of the daily job; the first automatic trigger is recorded separately."
+}

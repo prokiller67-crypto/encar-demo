@@ -1,0 +1,13 @@
+{
+  "date": "2026-11-03",
+  "method": "GET",
+  "path": "/api/health",
+  "provenance": "Fresh public curl request in the coordinating agent session; no source/proxy job was run",
+  "response": {
+    "ok": true,
+    "backend": "postgres",
+    "revision": "password-google-20261027",
+    "inventory_count": 133
+  },
+  "interpretation": "133 stored listings; not a count of all currently available listings or proof that the latest scheduled collection succeeded"
+}

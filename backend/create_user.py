@@ -1,4 +1,4 @@
-"""Provision a login account without exposing public registration."""
+"""Provision an account from the operator's terminal."""
 import argparse
 import getpass
 import os

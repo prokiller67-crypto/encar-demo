@@ -1428,6 +1428,12 @@ def run_pool(car_ids, net_get, stats, checkpoint, stop_event, label="pass"):
                 with clock_lock:
                     counters["done"] += 1
                     counters["bytes"] += nbytes
+            except scraper.SourceBlocked as e:
+                checkpoint.mark(cid, "failed", err=e)
+                with clock_lock:
+                    counters["failed"] += 1
+                stop_event.set()
+                log("Encar blocked the route; stopping without marking listings gone")
             except GoneError:
                 checkpoint.mark(cid, "gone")   # терминально: 404/410, в ретраи/цель не идёт
                 with clock_lock:

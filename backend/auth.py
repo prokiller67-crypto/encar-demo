@@ -21,6 +21,8 @@ def _load_secret():
             raise RuntimeError("APP_SECRET is required when APP_ENV=production")
         if len(value) < 32:
             raise RuntimeError("APP_SECRET must contain at least 32 characters in production")
+        if value.lower().startswith(("replace-", "change_me", "changeme")):
+            raise RuntimeError("APP_SECRET must not be a template placeholder")
     return value or secrets.token_urlsafe(32)
 
 
@@ -59,20 +61,30 @@ def _sign(body):
     return _b64(hmac.new(SECRET.encode(), body.encode(), hashlib.sha256).digest())
 
 
-def make_token(user_id):
-    body = _b64(json.dumps({"uid": int(user_id), "exp": int(time.time()) + TOKEN_TTL}).encode())
+def make_token(user_id, auth_version=0):
+    body = _b64(json.dumps({"uid": int(user_id), "ver": int(auth_version),
+                           "exp": int(time.time()) + TOKEN_TTL}).encode())
     return body + "." + _sign(body)
 
 
-def read_token(token):
-    """user_id из валидного НЕпросроченного токена, иначе None."""
+def read_session(token):
+    """Read signed session claims; the API must check the stored auth version."""
     try:
         body, sig = (token or "").split(".", 1)
         if not hmac.compare_digest(sig, _sign(body)):
             return None
         payload = json.loads(_unb64(body))
+        if not isinstance(payload, dict):
+            return None
         if int(payload.get("exp", 0)) < time.time():
             return None
-        return int(payload["uid"])
+        uid, version = int(payload["uid"]), int(payload.get("ver", 0))
+        return (uid, version) if uid > 0 and version >= 0 else None
     except (ValueError, TypeError, KeyError):
         return None
+
+
+def read_token(token):
+    """Compatibility helper; session revocation is checked by the API."""
+    session = read_session(token)
+    return session[0] if session else None

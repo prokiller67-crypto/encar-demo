@@ -1,0 +1,21 @@
+{
+  "kind": "historical-browser-regression-results",
+  "provenance": {
+    "source_file": "browser-results.json",
+    "source_sha256": "430891a878b5411bc4bad46ceb27705787a18ad1aa0bdff76d2cf8657fd52b46"
+  },
+  "status": "PASS",
+  "passed_groups": [
+    "Automatic scroll: 24 -> 48 -> 55; first cards retained, no duplicates, stops at end",
+    "Unified search: Russian Kia and Cayenne; results replace previous list",
+    "Failed next page preserves current cards; retry loads exactly the missing page",
+    "Changing search during an outstanding request cannot restore stale results",
+    "Descriptions: Russian text shown when saved; pending translation labeled with original behind disclosure",
+    "Gallery close receives real pointer click, no accidental navigation; arrow wrap and Escape; PDF button absent",
+    "Light/dark toggle changes all tokens and preserves selection across reload",
+    "390px mobile: no overflow, filter button remains visible after scrolling, drawer reopens/applies/validates/resets, gallery closes by touch",
+    "320px mobile: no overflow, filter button remains visible after scrolling, drawer reopens/applies/validates/resets, gallery closes by touch"
+  ],
+  "browser_error_count": 0,
+  "limitation": "Mobile checks used 320/390px browser emulation, not physical-phone acceptance. PDF absence was checked, not expert approval for removing it."
+}

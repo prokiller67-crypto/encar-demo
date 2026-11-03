@@ -1,0 +1,13 @@
+[Unit]
+Description=Back up the Encar database
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/encar
+ExecStart=/usr/bin/python3 /opt/encar/deploy/server/manage.py backup
+TimeoutStartSec=10min
+Nice=15
+NoNewPrivileges=true
+UMask=0077
