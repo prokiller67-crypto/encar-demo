@@ -1,6 +1,6 @@
 # AGENTS.md — encar-demo
 
-Guidance for AI coding agents (Codex, Claude Code, etc.) working in this repo.
+Guidance for AI coding agents working in this repo.
 
 ## Project
 
